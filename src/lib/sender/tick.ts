@@ -4,16 +4,17 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { campaign, emailMessage, lead } from "@/db/schema";
 import { markEmailFailed, markEmailSent, queueApprovedEmails } from "@/lib/campaigns/ledger";
+import { getUsage } from "@/lib/billing/usage";
 import { trackAgentStep, type EventDb } from "@/lib/events/track";
 import type { Mailer } from "@/lib/mail/mailer";
 
-export type TickResult = { campaigns: number; sent: number; failed: number };
+export type TickResult = { campaigns: number; sent: number; failed: number; overPlan: string[] };
 
 /** Most emails one tick sends per campaign, so one campaign can't hog a minute. */
 const PER_CAMPAIGN_BATCH = 20;
 
 export async function runSenderTick(db: EventDb, mailer: Mailer | null, runId: string): Promise<TickResult> {
-  const result: TickResult = { campaigns: 0, sent: 0, failed: 0 };
+  const result: TickResult = { campaigns: 0, sent: 0, failed: 0, overPlan: [] };
   // No mailboxes connected yet: approved emails stay approved and wait.
   if (!mailer) return result;
 
@@ -25,7 +26,13 @@ export async function runSenderTick(db: EventDb, mailer: Mailer | null, runId: s
 
   const remaining = new Map<string, number>();
   for (const c of active) {
-    if (!remaining.has(c.workspaceId)) remaining.set(c.workspaceId, await mailer.remainingToday(c.workspaceId));
+    if (!remaining.has(c.workspaceId)) {
+      // The lower of today's mailbox limit and what's left on the plan (U3).
+      // At the plan limit sending stops and waits for the owner; nothing is charged.
+      const [today, usage] = await Promise.all([mailer.remainingToday(c.workspaceId), getUsage(db, c.workspaceId)]);
+      if (usage.email.remaining === 0) result.overPlan.push(c.workspaceId);
+      remaining.set(c.workspaceId, Math.min(today, usage.email.remaining));
+    }
     const budget = Math.min(remaining.get(c.workspaceId)!, PER_CAMPAIGN_BATCH);
     if (budget <= 0) continue;
 

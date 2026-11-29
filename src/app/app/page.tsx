@@ -6,6 +6,7 @@ import { StatusPill } from "@/components/status-pill";
 import { getDb } from "@/db";
 import { agentEvent, organization } from "@/db/schema";
 import { listCampaigns } from "@/lib/campaigns/queries";
+import { getUsage } from "@/lib/billing/usage";
 import { readStoredProfile } from "@/lib/research/profile";
 import { listResearchRuns } from "@/lib/research/run";
 import { requireSession } from "@/lib/session";
@@ -40,7 +41,7 @@ async function Workspace() {
   }
 
   const db = getDb();
-  const [[workspace], campaigns, events, [research]] = await Promise.all([
+  const [[workspace], campaigns, events, [research], usage] = await Promise.all([
     db.select().from(organization).where(eq(organization.id, workspaceId)).limit(1),
     listCampaigns(db, workspaceId),
     db
@@ -50,6 +51,7 @@ async function Workspace() {
       .orderBy(desc(agentEvent.occurredAt))
       .limit(20),
     listResearchRuns(db, workspaceId, 1),
+    getUsage(db, workspaceId),
   ]);
   const profile = research?.status === "succeeded" ? readStoredProfile(research.profile) : null;
   const waiting = campaigns.filter((c) => c.status === "awaiting_approval").length;
@@ -63,6 +65,20 @@ async function Workspace() {
           <p className="mt-2 text-[19px] text-soft">{plural(waiting, "campaign", "campaigns")} waiting for your approval.</p>
         )}
       </div>
+
+      {usage.email.remaining === 0 && (
+        <div role="status" className="rounded-[18px] border border-orange/40 p-6">
+          <h2 className="text-[19px] font-medium tracking-[-0.015em]">Sending is paused at your plan limit</h2>
+          <p className="mt-1 text-soft">
+            You&apos;ve used all {plural(usage.email.included + usage.email.topUps, "email", "emails")} for{" "}
+            {usage.plan.resets ? "this period" : "the trial"}. Approved emails are waiting, not lost, and nothing was
+            charged.{" "}
+            <Link href="/app/billing" className="text-sky hover:underline">
+              See plan and usage
+            </Link>
+          </p>
+        </div>
+      )}
 
       <div className="rounded-[18px] border border-hairline p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">

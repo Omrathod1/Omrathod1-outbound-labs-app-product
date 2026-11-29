@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { agentEvent, emailMessage, user } from "@/db/schema";
-import { approveCampaign, createCampaign, pauseCampaign, submitForApproval } from "@/lib/campaigns/ledger";
+import { agentEvent, campaign, emailMessage, user, workspaceBilling } from "@/db/schema";
+import { approveCampaign, createCampaign, pauseCampaign, queueApprovedEmails, submitForApproval } from "@/lib/campaigns/ledger";
 import type { Mailer, OutgoingEmail } from "@/lib/mail/mailer";
+import { getUsage } from "@/lib/billing/usage";
 import { createTestDb, seedWorkspace } from "../../../test/db";
 import { runSenderTick } from "./tick";
 
@@ -56,7 +57,7 @@ afterEach(async () => {
 describe("runSenderTick", () => {
   it("leaves approved emails waiting when no mailbox is connected", async () => {
     const id = await approvedCampaign();
-    expect(await runSenderTick(t.db, null, "r")).toEqual({ campaigns: 0, sent: 0, failed: 0 });
+    expect(await runSenderTick(t.db, null, "r")).toEqual({ campaigns: 0, sent: 0, failed: 0, overPlan: [] });
     expect(await statuses(id)).toEqual(["1:approved", "1:approved", "1:approved", "2:approved", "2:approved", "2:approved"]);
   });
 
@@ -104,4 +105,32 @@ describe("runSenderTick", () => {
     await runSenderTick(t.db, mailer, "r");
     expect(sent).toHaveLength(0);
   });
+
+  it("stops at the plan's email allowance and waits for the owner", async () => {
+    await approvedCampaign();
+    // A trial includes 750 emails once. Pretend 749 are used.
+    const { mailer, sent } = fakeMailer();
+    const before = await getUsage(t.db, workspaceId);
+    expect(before.email.remaining).toBe(750);
+    await t.db.update(workspaceBilling).set({ plan: "trial" }).where(eq(workspaceBilling.workspaceId, workspaceId));
+    await seedSentEmails(749);
+    const result = await runSenderTick(t.db, mailer, "r");
+    expect(sent).toHaveLength(1);
+    expect(result.overPlan).toEqual([]);
+    expect((await runSenderTick(t.db, mailer, "r")).overPlan).toEqual([workspaceId]);
+    expect(sent).toHaveLength(1);
+  });
 });
+
+async function seedSentEmails(n: number) {
+  const c = await createCampaign(t.db, {
+    workspaceId,
+    name: "Old",
+    leads: Array.from({ length: n }, (_, i) => ({ email: `old${i}@example.com`, emails: [{ sequenceStep: 1, subject: "s", body: "b" }] })),
+  });
+  await submitForApproval(t.db, { workspaceId, campaignId: c.id });
+  await approveCampaign(t.db, { workspaceId, campaignId: c.id, userId: "u1", channel: "app" });
+  await queueApprovedEmails(t.db, { workspaceId, campaignId: c.id, limit: n });
+  await t.db.update(emailMessage).set({ status: "sent", sentAt: sql`now()` }).where(eq(emailMessage.campaignId, c.id));
+  await t.db.update(campaign).set({ status: "completed" }).where(eq(campaign.id, c.id));
+}

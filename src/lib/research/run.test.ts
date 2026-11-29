@@ -90,6 +90,13 @@ describe("requestResearch", () => {
     expect(await t.db.select().from(researchRun)).toHaveLength(0);
   });
 
+  it("allows 5 runs a day per workspace", async () => {
+    for (let i = 0; i < 5; i++) await requestResearch(t.db, { workspaceId, userId: null, request: { kind: "url", url: `a${i}.com` } });
+    await expect(
+      requestResearch(t.db, { workspaceId, userId: null, request: { kind: "url", url: "f.com" } }),
+    ).rejects.toThrow(/5 research runs/);
+  });
+
   it("can't be read from another workspace", async () => {
     const id = await requestResearch(t.db, { workspaceId, userId: null, request: { kind: "url", url: "acme.com" } });
     const other = await seedWorkspace(t.db, "ws_other");

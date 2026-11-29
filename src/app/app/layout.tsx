@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { Wordmark } from "@/components/wordmark";
 import { signOut } from "./actions";
+import { UsageBadge } from "./usage-badge";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -9,11 +11,16 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <Link href="/app" aria-label="Outbound Labs home">
           <Wordmark className="text-lg" />
         </Link>
-        <form action={signOut}>
-          <button type="submit" className="rounded-[10px] px-3 py-1.5 text-sm text-soft hover:text-ink">
-            Sign out
-          </button>
-        </form>
+        <div className="flex items-center gap-2">
+          <Suspense fallback={null}>
+            <UsageBadge />
+          </Suspense>
+          <form action={signOut}>
+            <button type="submit" className="rounded-[10px] px-3 py-1.5 text-sm text-soft hover:text-ink">
+              Sign out
+            </button>
+          </form>
+        </div>
       </header>
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10 sm:px-8">{children}</main>
     </div>

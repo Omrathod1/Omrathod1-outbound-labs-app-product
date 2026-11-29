@@ -32,7 +32,7 @@ Suggested build order, each its own PR:
 5. **P3 contact data from the Inbound Labs API (D8).** A provider interface with Inbound Labs as the first provider: company and people search, email verification, per-contact metering against each plan's included count (D6). Needs the API docs and a key.
 6. **P9 CSV import.** Done, in review. Up to 30,000 rows or 5 MB into a draft campaign. Every row not imported is listed with its reason and can be downloaded.
 7. **P6 languages.** Language chosen per segment; Writer writes in it.
-8. **U3 spend caps.** Hard monthly cap, charge preview, running total, one-click cancel, on subscriptions only (D10).
+8. **U3 spend caps.** Mostly done, in review. Plans with included emails and contacts (`src/lib/billing/plans.ts`), usage per period, the Sender stops at the plan limit, a charge preview on the approval page, a running total in the header, and a plan and usage page with an owner-set monthly top-up cap (default $0). Top-ups are recorded as pending and count only once paid. Still to do: Stripe for paying, upgrading and one-click cancel, plus contact counts and contact pack prices once the Inbound Labs cost per contact is known. Cost from day one: every step's provider cost feeds a staff cost page (`/app/admin/costs`, `ADMIN_EMAILS`) with a budget of 30% of plan price per workspace, and the Researcher is limited to 5 runs a day.
 9. **P8 replies and booking.** Closer answers, proposes times and books into Google or Outlook calendars.
 
 ## Phase 2: trust upgrade (8 Feb to 31 Mar 2027)

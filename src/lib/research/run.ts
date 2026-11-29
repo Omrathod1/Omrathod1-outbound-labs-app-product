@@ -10,6 +10,8 @@ import { ProfileError, type ProfileWriter } from "./writer";
 export class ResearchInputError extends Error {}
 
 const MAX_ATTEMPTS = 3;
+/** Research costs us about 10 to 30 cents a run; this stops repeat runs from adding up. */
+export const MAX_RUNS_PER_DAY = 5;
 /** A run still "running" after this long lost its worker (restart, crash). */
 const STALE_AFTER_MINUTES = 10;
 
@@ -45,6 +47,13 @@ export async function requestResearch(
   { workspaceId, userId, request }: { workspaceId: string; userId: string | null; request: ResearchRequest },
 ) {
   const input = validateResearchInput(request);
+  const [today] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(researchRun)
+    .where(and(eq(researchRun.workspaceId, workspaceId), sql`${researchRun.createdAt} > now() - interval '1 day'`));
+  if (today.n >= MAX_RUNS_PER_DAY) {
+    throw new ResearchInputError(`You've started ${MAX_RUNS_PER_DAY} research runs in the last day. Try again tomorrow.`);
+  }
   const [row] = await db
     .insert(researchRun)
     .values({ workspaceId, requestedById: userId, input })

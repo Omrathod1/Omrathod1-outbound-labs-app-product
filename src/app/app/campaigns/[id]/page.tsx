@@ -5,6 +5,8 @@ import { Suspense } from "react";
 import { z } from "zod";
 import { StatusPill } from "@/components/status-pill";
 import { getDb } from "@/db";
+import { ChargePreview } from "@/components/charge-preview";
+import { getUsage, previewBatch } from "@/lib/billing/usage";
 import { getCampaignReview } from "@/lib/campaigns/queries";
 import { requireSession } from "@/lib/session";
 import { ActionButton } from "../action-button";
@@ -33,7 +35,11 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
   if (!session.activeOrganizationId) redirect("/app");
   if (!z.string().uuid().safeParse(id).success) notFound();
 
-  const review = await getCampaignReview(getDb(), session.activeOrganizationId, id);
+  const db = getDb();
+  const [review, usage] = await Promise.all([
+    getCampaignReview(db, session.activeOrganizationId, id),
+    getUsage(db, session.activeOrganizationId),
+  ]);
   if (!review) notFound();
   const { campaign: c, leads, approvals, totalLeads, toApprove, leadsToApprove } = review;
 
@@ -51,6 +57,7 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
             approve. Remove any lead or email you don&apos;t want first.
           </p>
         )}
+        {reviewing && <ChargePreview preview={previewBatch(usage, "email", toApprove)} />}
         {c.status === "draft" && (
           <p className="text-[19px] text-soft">
             {plural(totalLeads, "lead", "leads")}, no emails written yet. Once the Writer drafts them, the campaign comes
