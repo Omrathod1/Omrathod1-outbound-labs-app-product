@@ -61,7 +61,15 @@ async function Workspace() {
       </div>
 
       <div className="rounded-[18px] border border-hairline p-6">
-        <h2 className="text-[19px] font-medium tracking-[-0.015em]">Campaigns</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-[19px] font-medium tracking-[-0.015em]">Campaigns</h2>
+          <Link
+            href="/app/import"
+            className="rounded-[10px] border border-hairline px-3 py-1.5 text-sm text-soft hover:text-ink"
+          >
+            Import a CSV
+          </Link>
+        </div>
         {campaigns.length === 0 ? (
           <div className="mt-1 flex flex-col items-start gap-4">
             <p className="text-soft">No campaigns yet. Nothing sends until you approve it.</p>
@@ -86,7 +94,9 @@ async function Workspace() {
                   <span className="flex items-center gap-3 text-sm text-dim">
                     {c.status === "awaiting_approval"
                       ? `${plural(c.toReview, "email", "emails")} to review`
-                      : `${plural(c.approved, "email", "emails")} approved`}
+                      : c.status === "draft"
+                        ? "no emails yet"
+                        : `${plural(c.approved, "email", "emails")} approved`}
                     <StatusPill status={c.status} />
                   </span>
                 </Link>

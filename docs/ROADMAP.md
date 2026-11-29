@@ -30,7 +30,7 @@ Suggested build order, each its own PR:
 3. **P1 one-field start.** Researcher reads a URL (or a 3-question form) and builds a business profile in under 2 minutes.
 4. **P2 free lead preview.** Segments with fit scores and 10 sample decision makers from the Inbound Labs API, before signup and with no card.
 5. **P3 contact data from the Inbound Labs API (D8).** A provider interface with Inbound Labs as the first provider: company and people search, email verification, per-contact metering against each plan's included count (D6). Needs the API docs and a key.
-6. **P9 CSV import.** Up to 30,000 rows with per-row outcomes.
+6. **P9 CSV import.** Done, in review. Up to 30,000 rows or 5 MB into a draft campaign. Every row not imported is listed with its reason and can be downloaded.
 7. **P6 languages.** Language chosen per segment; Writer writes in it.
 8. **U3 spend caps.** Hard monthly cap, charge preview, running total, one-click cancel, on subscriptions only (D10).
 9. **P8 replies and booking.** Closer answers, proposes times and books into Google or Outlook calendars.

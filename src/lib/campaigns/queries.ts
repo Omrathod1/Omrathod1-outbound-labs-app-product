@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { approval, campaign, emailMessage, lead, user } from "@/db/schema";
 import type { EventDb } from "@/lib/events/track";
 
@@ -22,20 +22,28 @@ export async function listCampaigns(db: EventDb, workspaceId: string) {
 }
 
 /** One campaign with its leads, their emails and the approval history. */
-export async function getCampaignReview(db: EventDb, workspaceId: string, campaignId: string) {
+export async function getCampaignReview(db: EventDb, workspaceId: string, campaignId: string, leadLimit = 200) {
   const [c] = await db
     .select()
     .from(campaign)
     .where(and(eq(campaign.id, campaignId), eq(campaign.workspaceId, workspaceId)));
   if (!c) return null;
 
-  const [leads, emails, approvals] = await Promise.all([
-    db.select().from(lead).where(eq(lead.campaignId, c.id)).orderBy(asc(lead.createdAt)),
-    db
-      .select()
-      .from(emailMessage)
-      .where(eq(emailMessage.campaignId, c.id))
-      .orderBy(asc(emailMessage.sequenceStep)),
+  const leads = await db
+    .select()
+    .from(lead)
+    .where(eq(lead.campaignId, c.id))
+    .orderBy(asc(lead.createdAt), asc(lead.id))
+    .limit(leadLimit);
+  const [[{ totalLeads }], emails, approvals] = await Promise.all([
+    db.select({ totalLeads: count() }).from(lead).where(eq(lead.campaignId, c.id)),
+    leads.length
+      ? db
+          .select()
+          .from(emailMessage)
+          .where(inArray(emailMessage.leadId, leads.map((l) => l.id)))
+          .orderBy(asc(emailMessage.sequenceStep))
+      : Promise.resolve([]),
     db
       .select({
         id: approval.id,
@@ -50,9 +58,20 @@ export async function getCampaignReview(db: EventDb, workspaceId: string, campai
       .orderBy(desc(approval.approvedAt)),
   ]);
 
+  const [counts] = await db
+    .select({
+      toApprove: sql<number>`count(*) filter (where ${emailMessage.status} = 'draft')`.mapWith(Number),
+      liveLeads: sql<number>`count(distinct ${emailMessage.leadId}) filter (where ${emailMessage.status} = 'draft')`.mapWith(Number),
+    })
+    .from(emailMessage)
+    .where(eq(emailMessage.campaignId, c.id));
+
   return {
     campaign: c,
     approvals,
+    totalLeads,
+    toApprove: counts.toApprove,
+    leadsToApprove: counts.liveLeads,
     leads: leads.map((l) => ({ ...l, emails: emails.filter((e) => e.leadId === l.id) })),
   };
 }

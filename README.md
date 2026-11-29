@@ -46,6 +46,7 @@ src/app/api         Better Auth handler, health check
 src/db/schema       Drizzle tables (auth, workspaces, agent events, campaigns, approvals)
 src/lib/campaigns   approval ledger: approve, remove, pause, queue for the Sender
 src/lib/events      agent step tracking
+src/lib/imports     CSV lead import (P9)
 src/lib/sender      the Sender tick: sends approved, queued emails
 src/worker          the always-on worker process (Railway)
 drizzle/            generated SQL migrations, committed

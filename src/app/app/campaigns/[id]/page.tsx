@@ -35,11 +35,9 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
 
   const review = await getCampaignReview(getDb(), session.activeOrganizationId, id);
   if (!review) notFound();
-  const { campaign: c, leads, approvals } = review;
+  const { campaign: c, leads, approvals, totalLeads, toApprove, leadsToApprove } = review;
 
   const reviewing = c.status === "awaiting_approval";
-  const liveLeads = leads.filter((l) => !l.removedAt);
-  const toApprove = liveLeads.flatMap((l) => l.emails).filter((e) => e.status === "draft").length;
   const fields = { campaignId: c.id };
 
   return (
@@ -49,8 +47,14 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
         <h1 className="text-[40px] leading-tight font-[450] tracking-[-0.03em]">{c.name}</h1>
         {reviewing && (
           <p className="text-[19px] text-soft">
-            {plural(toApprove, "email", "emails")} to {plural(liveLeads.length, "lead", "leads")}. Nothing sends until you
+            {plural(toApprove, "email", "emails")} to {plural(leadsToApprove, "lead", "leads")}. Nothing sends until you
             approve. Remove any lead or email you don&apos;t want first.
+          </p>
+        )}
+        {c.status === "draft" && (
+          <p className="text-[19px] text-soft">
+            {plural(totalLeads, "lead", "leads")}, no emails written yet. Once the Writer drafts them, the campaign comes
+            to you for approval. Nothing sends before that.
           </p>
         )}
         {c.status === "approved" && (
@@ -71,7 +75,13 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
               pendingLabel="Approving"
             />
           )}
-          {c.status === "approved" && (
+          {c.status === "draft" && (
+          <p className="text-[19px] text-soft">
+            {plural(totalLeads, "lead", "leads")}, no emails written yet. Once the Writer drafts them, the campaign comes
+            to you for approval. Nothing sends before that.
+          </p>
+        )}
+        {c.status === "approved" && (
             <ActionButton action={pauseAction} fields={fields} label="Pause campaign" pendingLabel="Pausing" />
           )}
           {c.status === "paused" && (
@@ -109,7 +119,8 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
                 )
               )}
             </div>
-            <ol className="mt-4 flex flex-col gap-3">
+            {l.emails.length === 0 && <p className="mt-3 text-sm text-dim">No emails yet.</p>}
+            <ol className="mt-4 flex flex-col gap-3 empty:hidden">
               {l.emails.map((e) => (
                 <li key={e.id} className={`rounded-[10px] border border-hairline p-4 ${e.status === "removed" ? "opacity-50" : ""}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -133,6 +144,12 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
           </li>
         ))}
       </ol>
+
+      {totalLeads > leads.length && (
+        <p className="text-sm text-dim">
+          Showing the first {leads.length.toLocaleString("en-US")} of {plural(totalLeads, "lead", "leads")}.
+        </p>
+      )}
 
       {approvals.length > 0 && (
         <div className="rounded-[18px] border border-hairline p-6">
