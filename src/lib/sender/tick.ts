@@ -1,0 +1,75 @@
+// One run of the Sender. The worker calls this every minute. It only ever
+// sends emails the approval ledger has queued, so nothing can go out that a
+// person didn't approve.
+import { and, eq, inArray } from "drizzle-orm";
+import { campaign, emailMessage, lead } from "@/db/schema";
+import { markEmailFailed, markEmailSent, queueApprovedEmails } from "@/lib/campaigns/ledger";
+import { trackAgentStep, type EventDb } from "@/lib/events/track";
+import type { Mailer } from "@/lib/mail/mailer";
+
+export type TickResult = { campaigns: number; sent: number; failed: number };
+
+/** Most emails one tick sends per campaign, so one campaign can't hog a minute. */
+const PER_CAMPAIGN_BATCH = 20;
+
+export async function runSenderTick(db: EventDb, mailer: Mailer | null, runId: string): Promise<TickResult> {
+  const result: TickResult = { campaigns: 0, sent: 0, failed: 0 };
+  // No mailboxes connected yet: approved emails stay approved and wait.
+  if (!mailer) return result;
+
+  const active = await db
+    .selectDistinct({ id: campaign.id, workspaceId: campaign.workspaceId })
+    .from(campaign)
+    .innerJoin(emailMessage, eq(emailMessage.campaignId, campaign.id))
+    .where(and(eq(campaign.status, "approved"), eq(emailMessage.status, "approved")));
+
+  const remaining = new Map<string, number>();
+  for (const c of active) {
+    if (!remaining.has(c.workspaceId)) remaining.set(c.workspaceId, await mailer.remainingToday(c.workspaceId));
+    const budget = Math.min(remaining.get(c.workspaceId)!, PER_CAMPAIGN_BATCH);
+    if (budget <= 0) continue;
+
+    const queued = await queueApprovedEmails(db, { workspaceId: c.workspaceId, campaignId: c.id, limit: budget });
+    if (queued.length === 0) continue;
+    result.campaigns++;
+
+    const recipients = await db
+      .select({ id: lead.id, email: lead.email })
+      .from(lead)
+      .where(inArray(lead.id, queued.map((q) => q.leadId)));
+    const emailOf = new Map(recipients.map((r) => [r.id, r.email]));
+
+    let sent = 0;
+    let failed = 0;
+    const started = Date.now();
+    for (const e of queued) {
+      const outcome = await mailer
+        .send({ emailId: e.id, workspaceId: c.workspaceId, to: emailOf.get(e.leadId)!, subject: e.subject, body: e.body })
+        .catch((err: unknown) => ({ ok: false as const, reason: err instanceof Error ? err.message : String(err) }));
+      if (outcome.ok) {
+        await markEmailSent(db, e.id, outcome.providerMessageId);
+        sent++;
+      } else {
+        await markEmailFailed(db, e.id, outcome.reason);
+        failed++;
+      }
+    }
+    remaining.set(c.workspaceId, remaining.get(c.workspaceId)! - queued.length);
+    result.sent += sent;
+    result.failed += failed;
+
+    await trackAgentStep(db, {
+      workspaceId: c.workspaceId,
+      runId,
+      campaignId: c.id,
+      agent: "sender",
+      step: "email.send",
+      status: failed > 0 && sent === 0 ? "failed" : "succeeded",
+      durationMs: Date.now() - started,
+      count: sent,
+      error: failed > 0 ? `${failed} of ${queued.length} emails failed to send. They won't be retried automatically.` : undefined,
+      metadata: { failed },
+    });
+  }
+  return result;
+}

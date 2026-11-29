@@ -55,6 +55,8 @@ export const campaign = pgTable(
     status: campaignStatusEnum().notNull().default("draft"),
     /** Set when someone pauses the campaign, shown in the app. */
     pausedReason: text(),
+    /** Days to wait after one step is sent before the next step can send. */
+    followUpDays: integer().notNull().default(3),
     ...timestamps,
   },
   (t) => [index().on(t.workspaceId, t.status)],
@@ -125,6 +127,10 @@ export const emailMessage = pgTable(
     approvalId: uuid(),
     queuedAt: timestamp({ withTimezone: true }),
     sentAt: timestamp({ withTimezone: true }),
+    /** The mailbox provider's id for the sent message, for reply threading. */
+    providerMessageId: text(),
+    /** Why sending failed, in plain words. */
+    sendError: text(),
     ...timestamps,
   },
   (t) => [

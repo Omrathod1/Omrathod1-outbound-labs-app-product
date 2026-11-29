@@ -35,6 +35,7 @@ Open http://localhost:3000. Signed-out visitors go to `/sign-in`; after sign-up 
 | `npm test` | Unit and database tests (PGlite, no setup) |
 | `npm run db:generate` | Write a migration after changing `src/db/schema` |
 | `npm run db:migrate` | Apply migrations to `DATABASE_URL` |
+| `npm run worker` | The background worker: job queue and the Sender tick (runs on Railway) |
 
 ## Layout
 
@@ -45,9 +46,17 @@ src/app/api         Better Auth handler, health check
 src/db/schema       Drizzle tables (auth, workspaces, agent events, campaigns, approvals)
 src/lib/campaigns   approval ledger: approve, remove, pause, queue for the Sender
 src/lib/events      agent step tracking
+src/lib/sender      the Sender tick: sends approved, queued emails
+src/worker          the always-on worker process (Railway)
 drizzle/            generated SQL migrations, committed
 test/               test helpers
 ```
+
+## The worker
+
+`npm run worker` starts the job queue (pg-boss, in the `pgboss` schema of the same database) and runs the Sender every minute. On Railway, `railway.json` sets the start command and a `/health` check. Give the worker a session connection string (Supabase port 5432), not the transaction pooler.
+
+The Sender only sends what the approval ledger has queued. Until a mailbox provider is connected (`src/worker/mailer.ts`), approved emails wait.
 
 ## Recording agent steps
 

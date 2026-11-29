@@ -1,0 +1,107 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { agentEvent, emailMessage, user } from "@/db/schema";
+import { approveCampaign, createCampaign, pauseCampaign, submitForApproval } from "@/lib/campaigns/ledger";
+import type { Mailer, OutgoingEmail } from "@/lib/mail/mailer";
+import { createTestDb, seedWorkspace } from "../../../test/db";
+import { runSenderTick } from "./tick";
+
+let t: Awaited<ReturnType<typeof createTestDb>>;
+let workspaceId: string;
+
+function fakeMailer(opts: { remaining?: number; failFor?: string } = {}) {
+  const sent: OutgoingEmail[] = [];
+  const mailer: Mailer = {
+    remainingToday: async () => opts.remaining ?? 1000,
+    send: async (email) => {
+      if (email.to === opts.failFor) return { ok: false, reason: "Mailbox rejected the address." };
+      sent.push(email);
+      return { ok: true, providerMessageId: `msg_${sent.length}` };
+    },
+  };
+  return { mailer, sent };
+}
+
+async function approvedCampaign() {
+  const c = await createCampaign(t.db, {
+    workspaceId,
+    name: "Test",
+    leads: ["a", "b", "c"].map((n) => ({
+      email: `${n}@example.com`,
+      emails: [
+        { sequenceStep: 1, subject: `Hi ${n}`, body: "First" },
+        { sequenceStep: 2, subject: `Re: Hi ${n}`, body: "Follow-up" },
+      ],
+    })),
+  });
+  await submitForApproval(t.db, { workspaceId, campaignId: c.id });
+  await approveCampaign(t.db, { workspaceId, campaignId: c.id, userId: "u1", channel: "app" });
+  return c.id;
+}
+
+const statuses = async (campaignId: string) =>
+  (await t.db.select().from(emailMessage).where(eq(emailMessage.campaignId, campaignId)))
+    .map((e) => `${e.sequenceStep}:${e.status}`)
+    .sort();
+
+beforeEach(async () => {
+  t = await createTestDb();
+  workspaceId = await seedWorkspace(t.db);
+  await t.db.insert(user).values({ id: "u1", name: "Dana", email: "dana@example.com" });
+});
+afterEach(async () => {
+  await t.close();
+});
+
+describe("runSenderTick", () => {
+  it("leaves approved emails waiting when no mailbox is connected", async () => {
+    const id = await approvedCampaign();
+    expect(await runSenderTick(t.db, null, "r")).toEqual({ campaigns: 0, sent: 0, failed: 0 });
+    expect(await statuses(id)).toEqual(["1:approved", "1:approved", "1:approved", "2:approved", "2:approved", "2:approved"]);
+  });
+
+  it("sends first emails now and follow-ups only after the wait", async () => {
+    const id = await approvedCampaign();
+    const { mailer, sent } = fakeMailer();
+
+    await runSenderTick(t.db, mailer, "r1");
+    expect(sent.map((s) => s.subject).sort()).toEqual(["Hi a", "Hi b", "Hi c"]);
+
+    // A second tick right away sends nothing: follow-ups wait 3 days.
+    expect((await runSenderTick(t.db, mailer, "r2")).sent).toBe(0);
+
+    await t.db.execute(sql`update email_message set sent_at = now() - interval '4 days' where status = 'sent'`);
+    expect((await runSenderTick(t.db, mailer, "r3")).sent).toBe(3);
+    expect(await statuses(id)).toEqual(["1:sent", "1:sent", "1:sent", "2:sent", "2:sent", "2:sent"]);
+
+    const [row] = await t.db.select().from(emailMessage).where(eq(emailMessage.subject, "Hi a"));
+    expect(row.providerMessageId).toMatch(/^msg_/);
+  });
+
+  it("stops at the workspace's daily limit", async () => {
+    await approvedCampaign();
+    const { mailer, sent } = fakeMailer({ remaining: 2 });
+    await runSenderTick(t.db, mailer, "r");
+    expect(sent).toHaveLength(2);
+  });
+
+  it("records failures without retrying them", async () => {
+    const id = await approvedCampaign();
+    const { mailer } = fakeMailer({ failFor: "b@example.com" });
+    expect(await runSenderTick(t.db, mailer, "r")).toMatchObject({ sent: 2, failed: 1 });
+
+    const failed = (await t.db.select().from(emailMessage).where(eq(emailMessage.status, "failed")))[0];
+    expect(failed.sendError).toBe("Mailbox rejected the address.");
+    const [event] = await t.db.select().from(agentEvent).where(eq(agentEvent.step, "email.send"));
+    expect(event).toMatchObject({ agent: "sender", status: "succeeded", count: 2, campaignId: id });
+    expect(event.error).toContain("1 of 3 emails failed");
+  });
+
+  it("sends nothing for a paused campaign", async () => {
+    const id = await approvedCampaign();
+    await pauseCampaign(t.db, { workspaceId, campaignId: id, reason: "Paused by you." });
+    const { mailer, sent } = fakeMailer();
+    await runSenderTick(t.db, mailer, "r");
+    expect(sent).toHaveLength(0);
+  });
+});

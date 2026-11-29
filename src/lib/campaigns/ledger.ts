@@ -2,7 +2,8 @@
 // goes through here, and the database refuses anything that skips it (see
 // src/db/schema/campaigns.ts). Nothing in this file acts on a timer: a
 // campaign waits for approval for as long as it takes.
-import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { and, asc, count, eq, exists, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import {
   approval,
   campaign,
@@ -209,19 +210,43 @@ export async function resumeCampaign(db: EventDb, scope: Scope) {
 /**
  * The Sender's only way to pick up work: moves up to `limit` approved emails
  * of a running campaign to queued and returns them. A paused or unapproved
- * campaign returns nothing.
+ * campaign returns nothing. A follow-up is ready only once the step before
+ * it was sent to the same lead at least `followUpDays` ago.
  */
 export async function queueApprovedEmails(db: EventDb, input: Scope & { limit: number }) {
+  if (input.limit <= 0) return [];
   return db.transaction(async (tx) => {
     const c = await lockCampaign(tx, input);
     if (c.status !== "approved") return [];
+    const prev = alias(emailMessage, "prev");
     const ready = await tx
       .select({ id: emailMessage.id })
       .from(emailMessage)
-      .where(and(eq(emailMessage.campaignId, c.id), eq(emailMessage.status, "approved")))
+      .where(
+        and(
+          eq(emailMessage.campaignId, c.id),
+          eq(emailMessage.status, "approved"),
+          or(
+            eq(emailMessage.sequenceStep, 1),
+            exists(
+              tx
+                .select({ one: sql`1` })
+                .from(prev)
+                .where(
+                  and(
+                    eq(prev.leadId, emailMessage.leadId),
+                    eq(prev.sequenceStep, sql`${emailMessage.sequenceStep} - 1`),
+                    eq(prev.status, "sent"),
+                    lte(prev.sentAt, sql`now() - make_interval(days => ${c.followUpDays})`),
+                  ),
+                ),
+            ),
+          ),
+        ),
+      )
       .orderBy(asc(emailMessage.sequenceStep), asc(emailMessage.createdAt))
       .limit(input.limit)
-      .for("update", { skipLocked: true });
+      .for("update", { of: emailMessage, skipLocked: true });
     if (ready.length === 0) return [];
     return tx
       .update(emailMessage)
@@ -229,4 +254,22 @@ export async function queueApprovedEmails(db: EventDb, input: Scope & { limit: n
       .where(inArray(emailMessage.id, ready.map((r) => r.id)))
       .returning();
   });
+}
+
+/** Record that the mailbox provider accepted a queued email. */
+export async function markEmailSent(db: EventDb, emailId: string, providerMessageId: string) {
+  const rows = await db
+    .update(emailMessage)
+    .set({ status: "sent", sentAt: sql`now()`, providerMessageId, sendError: null })
+    .where(and(eq(emailMessage.id, emailId), eq(emailMessage.status, "queued")))
+    .returning({ id: emailMessage.id });
+  if (rows.length === 0) throw new LedgerError("wrong_status", "Only a queued email can be marked as sent.");
+}
+
+/** Record that sending a queued email failed. It isn't retried automatically. */
+export async function markEmailFailed(db: EventDb, emailId: string, reason: string) {
+  await db
+    .update(emailMessage)
+    .set({ status: "failed", sendError: reason.slice(0, 500) })
+    .where(and(eq(emailMessage.id, emailId), eq(emailMessage.status, "queued")));
 }

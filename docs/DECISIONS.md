@@ -12,13 +12,12 @@ Product and engineering decisions, newest last. Add a row when Om decides someth
 | D6 | 2026-11-27 | Contact data is included in plans, up to a capped number of verified contacts | Cap set from real provider cost so data stays under about 30% of plan revenue. The brand voice rule "never say lead data is included" and the approved claims list must change before the site does |
 | D7 | 2026-11-28 | The "no send without approval" rule is enforced in Postgres (check constraint, same-campaign foreign key, triggers), not only in app code | `src/db/schema/campaigns.ts`, `drizzle/0002_approved_email_is_frozen.sql` |
 | D8 | 2026-11-28 | Prospect data comes from the Inbound Labs API, behind a provider interface so other sources can be added | Feeds P2 lead preview, P3 included contacts and every Prospector search. Its cost per verified contact sets the D6 cap |
+| D9 | 2026-11-29 | The background worker runs on Railway | `railway.json`, `src/worker` |
+| D10 | 2026-11-29 | Subscription only: Trial, Growth, Scale and yearly. No Flex pay as you go | Spend caps (U3) still apply to subscriptions |
+| D11 | 2026-11-29 | Drop calls and Aircall from the site | Phase 0 site fix |
+| D12 | 2026-11-29 | Customers send from their own lookalike domains by default, not a shared pool | Shapes mailbox setup and U4 sender identity |
+| D13 | 2026-11-29 | Founders are the first paid segment. Agency workspaces stay in Phase 3 | Onboarding and copy aim at founders |
 
 ## Open
 
-| Question | Options | Recommended |
-|----------|---------|-------------|
-| Where the always-on worker runs (queue, Sender tick every minute, inbox sync) | Railway, Fly.io, Netlify functions only | Railway |
-| Flex pay as you go | Launch with a required monthly cap; stay subscription only | Launch |
-| Calls and Aircall on the site | Narrow form; drop | Drop |
-| Sending domains | Lookalike domains per customer; shared warmed pool | Per customer |
-| First paid segment | Founders; agencies | Founders |
+None right now.

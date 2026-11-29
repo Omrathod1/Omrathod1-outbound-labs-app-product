@@ -1,0 +1,59 @@
+// The always-on worker (D9: runs on Railway). Start with `npm run worker`.
+// It owns the job queue and the Sender tick; the web app never sends email.
+//
+// DATABASE_URL here should be a session connection (Supabase port 5432),
+// not the transaction pooler: the job queue holds locks across statements.
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import { PgBoss } from "pg-boss";
+import * as schema from "@/db/schema";
+import { runSenderTick } from "@/lib/sender/tick";
+import { mailerFromEnv } from "./mailer";
+
+const QUEUES = { senderTick: "sender-tick" } as const;
+
+async function main() {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL is not set.");
+
+  const client = postgres(url, { max: 5 });
+  const db = drizzle(client, { schema, casing: "snake_case" });
+  const mailer = mailerFromEnv();
+  if (!mailer) console.log("[worker] No mailbox provider connected. Approved emails will wait until one is.");
+
+  const boss = new PgBoss(url);
+  boss.on("error", (err) => console.error("[worker] queue error", err));
+  await boss.start();
+
+  await boss.createQueue(QUEUES.senderTick);
+  await boss.schedule(QUEUES.senderTick, "* * * * *");
+  await boss.work(QUEUES.senderTick, async () => {
+    const result = await runSenderTick(db, mailer, `tick_${randomUUID()}`);
+    if (result.sent || result.failed) console.log("[worker] sender tick", result);
+  });
+
+  // Railway's health check.
+  const port = Number(process.env.PORT ?? 8080);
+  const server = createServer((req, res) => {
+    const ok = req.url === "/health";
+    res.writeHead(ok ? 200 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(ok ? { ok: true } : { error: "not found" }));
+  }).listen(port, () => console.log(`[worker] up, health check on :${port}/health`));
+
+  const shutdown = async (signal: string) => {
+    console.log(`[worker] ${signal}, finishing current jobs`);
+    server.close();
+    await boss.stop({ graceful: true, timeout: 30_000 });
+    await client.end();
+    process.exit(0);
+  };
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+}
+
+main().catch((err) => {
+  console.error("[worker] failed to start", err);
+  process.exit(1);
+});
