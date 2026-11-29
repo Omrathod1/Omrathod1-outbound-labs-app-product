@@ -6,6 +6,8 @@ import { StatusPill } from "@/components/status-pill";
 import { getDb } from "@/db";
 import { agentEvent, organization } from "@/db/schema";
 import { listCampaigns } from "@/lib/campaigns/queries";
+import { readStoredProfile } from "@/lib/research/profile";
+import { listResearchRuns } from "@/lib/research/run";
 import { requireSession } from "@/lib/session";
 import { createSampleAction } from "./campaigns/actions";
 import { CreateWorkspaceForm } from "./create-workspace-form";
@@ -38,7 +40,7 @@ async function Workspace() {
   }
 
   const db = getDb();
-  const [[workspace], campaigns, events] = await Promise.all([
+  const [[workspace], campaigns, events, [research]] = await Promise.all([
     db.select().from(organization).where(eq(organization.id, workspaceId)).limit(1),
     listCampaigns(db, workspaceId),
     db
@@ -47,7 +49,9 @@ async function Workspace() {
       .where(eq(agentEvent.workspaceId, workspaceId))
       .orderBy(desc(agentEvent.occurredAt))
       .limit(20),
+    listResearchRuns(db, workspaceId, 1),
   ]);
+  const profile = research?.status === "succeeded" ? readStoredProfile(research.profile) : null;
   const waiting = campaigns.filter((c) => c.status === "awaiting_approval").length;
 
   return (
@@ -58,6 +62,27 @@ async function Workspace() {
         {waiting > 0 && (
           <p className="mt-2 text-[19px] text-soft">{plural(waiting, "campaign", "campaigns")} waiting for your approval.</p>
         )}
+      </div>
+
+      <div className="rounded-[18px] border border-hairline p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-[19px] font-medium tracking-[-0.015em]">Your business</h2>
+          <Link
+            href={research ? `/app/research/${research.id}` : "/app/research"}
+            className="rounded-[10px] border border-hairline px-3 py-1.5 text-sm text-soft hover:text-ink"
+          >
+            {profile ? "See profile" : research && research.status !== "failed" ? "See progress" : "Start research"}
+          </Link>
+        </div>
+        <p className="mt-1 text-soft">
+          {profile
+            ? `${profile.companyName}: ${profile.oneLiner}`
+            : research?.status === "queued" || research?.status === "running"
+              ? "The Researcher is working on your profile."
+              : research?.status === "failed"
+                ? "The last research run didn't finish. Open it to see why."
+                : "Paste your website and the Researcher writes a profile of what you sell and who buys it."}
+        </p>
       </div>
 
       <div className="rounded-[18px] border border-hairline p-6">

@@ -10,7 +10,12 @@ import postgres from "postgres";
 import { PgBoss } from "pg-boss";
 import * as schema from "@/db/schema";
 import { runSenderTick } from "@/lib/sender/tick";
+import { processResearchQueue } from "@/lib/research/run";
+import { anthropicWriter } from "@/lib/research/writer";
 import { mailerFromEnv } from "./mailer";
+
+/** How often the worker looks for new research requests. */
+const RESEARCH_POLL_MS = 3_000;
 
 const QUEUES = { senderTick: "sender-tick" } as const;
 
@@ -34,6 +39,26 @@ async function main() {
     if (result.sent || result.failed) console.log("[worker] sender tick", result);
   });
 
+  // Researcher: poll for queued runs. Without an API key, runs stay queued
+  // and start as soon as the key is added and the worker restarts.
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  let researchTimer: NodeJS.Timeout | undefined;
+  let researchBusy: Promise<unknown> = Promise.resolve();
+  if (apiKey) {
+    const writer = anthropicWriter(apiKey);
+    let running = false;
+    researchTimer = setInterval(() => {
+      if (running) return;
+      running = true;
+      researchBusy = processResearchQueue(db, { writer })
+        .then((n) => n && console.log(`[worker] research runs finished: ${n}`))
+        .catch((err) => console.error("[worker] research loop error", err))
+        .finally(() => (running = false));
+    }, RESEARCH_POLL_MS);
+  } else {
+    console.log("[worker] ANTHROPIC_API_KEY is not set. Research requests will wait in the queue.");
+  }
+
   // Railway's health check.
   const port = Number(process.env.PORT ?? 8080);
   const server = createServer((req, res) => {
@@ -45,6 +70,8 @@ async function main() {
   const shutdown = async (signal: string) => {
     console.log(`[worker] ${signal}, finishing current jobs`);
     server.close();
+    clearInterval(researchTimer);
+    await researchBusy;
     await boss.stop({ graceful: true, timeout: 30_000 });
     await client.end();
     process.exit(0);
