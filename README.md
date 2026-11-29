@@ -36,6 +36,7 @@ Open http://localhost:3000. Signed-out visitors go to `/sign-in`; after sign-up 
 | `npm run db:generate` | Write a migration after changing `src/db/schema` |
 | `npm run db:migrate` | Apply migrations to `DATABASE_URL` |
 | `npm run worker` | The background worker: job queue, the Sender tick and research runs (runs on Railway) |
+| `npm run eval:writer` | The Writer quality test set. Shows the cost and spends nothing without `--yes` |
 
 ## Layout
 
@@ -51,6 +52,7 @@ src/lib/sender      the Sender tick: sends approved, queued emails
 src/worker          the always-on worker process (Railway)
 drizzle/            generated SQL migrations, committed
 test/               test helpers
+evals/writer        the Writer quality test set: 20 cases, scorer, runner
 ```
 
 ## The worker
@@ -64,6 +66,10 @@ The worker also runs the Writer every minute (submitting and collecting Message 
 ## The playbook
 
 `src/lib/playbook` holds how the Strategist picks segments and how the Writer writes, in plain words, plus the checks every email must pass. Change it there and every new campaign follows.
+
+## The quality test set
+
+`evals/writer` has 20 leads across 8 made-up businesses in 5 languages, each chosen to test something an SDR gets wrong: no first name, a business with no proof, a title that isn't the buyer, a 3-email sequence, formal German or Japanese. `npm run eval:writer` lists them with the estimated cost (about $1.60 for all 20) and spends nothing. With `--yes` and `ANTHROPIC_API_KEY` set, it writes each sequence with the production Writer settings, runs the playbook checks, then has a reviewer model grade relevance, honesty, the ask, tone, language and follow-ups. A case passes when it clears the checks, invents nothing, gets its watch-for right, and averages 4 out of 5 with nothing under 3. The report goes to `evals/writer/reports/`. Run it before and after any change to the playbook or the Writer prompt, and keep the change only if the pass count holds or rises. It isn't part of CI because it costs money; the scorer itself is tested.
 
 ## Recording agent steps
 
