@@ -12,12 +12,14 @@ import * as schema from "@/db/schema";
 import { runSenderTick } from "@/lib/sender/tick";
 import { processResearchQueue } from "@/lib/research/run";
 import { anthropicWriter } from "@/lib/research/writer";
+import { anthropicBatchClient } from "@/lib/writer/batch-client";
+import { processWriterQueue } from "@/lib/writer/run";
 import { mailerFromEnv } from "./mailer";
 
 /** How often the worker looks for new research requests. */
 const RESEARCH_POLL_MS = 3_000;
 
-const QUEUES = { senderTick: "sender-tick" } as const;
+const QUEUES = { senderTick: "sender-tick", writerTick: "writer-tick" } as const;
 
 async function main() {
   const url = process.env.DATABASE_URL;
@@ -55,8 +57,17 @@ async function main() {
         .catch((err) => console.error("[worker] research loop error", err))
         .finally(() => (running = false));
     }, RESEARCH_POLL_MS);
+
+    // Writer: submit queued batches and collect finished ones every minute.
+    const batches = anthropicBatchClient(apiKey);
+    await boss.createQueue(QUEUES.writerTick);
+    await boss.schedule(QUEUES.writerTick, "* * * * *");
+    await boss.work(QUEUES.writerTick, async () => {
+      const result = await processWriterQueue(db, batches);
+      if (result.submitted || result.collected) console.log("[worker] writer tick", result);
+    });
   } else {
-    console.log("[worker] ANTHROPIC_API_KEY is not set. Research requests will wait in the queue.");
+    console.log("[worker] ANTHROPIC_API_KEY is not set. Research and writing requests will wait in the queue.");
   }
 
   // Railway's health check.

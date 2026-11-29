@@ -57,6 +57,10 @@ export const campaign = pgTable(
     pausedReason: text(),
     /** Days to wait after one step is sent before the next step can send. */
     followUpDays: integer().notNull().default(3),
+    /** Language the Writer writes in (P6). */
+    language: text().notNull().default("English"),
+    /** Emails per lead: the first plus follow-ups. */
+    sequenceSteps: integer().notNull().default(2),
     ...timestamps,
   },
   (t) => [index().on(t.workspaceId, t.status)],

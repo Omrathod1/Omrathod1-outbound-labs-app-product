@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { getDb } from "@/db";
-import { costByStep, workspaceCosts } from "@/lib/billing/costs";
+import { costByStep, heldBatches, workspaceCosts } from "@/lib/billing/costs";
 import { COST_TARGET_SHARE } from "@/lib/billing/plans";
 import { isStaff } from "@/lib/billing/roles";
 import { requireSession } from "@/lib/session";
+import { ReleaseButton } from "./release-button";
 
 export const metadata: Metadata = { title: "Provider costs" };
 
@@ -24,7 +25,7 @@ async function Costs() {
   const { user } = await requireSession();
   if (!isStaff(user.email)) notFound();
   const db = getDb();
-  const [workspaces, steps] = await Promise.all([workspaceCosts(db), costByStep(db)]);
+  const [workspaces, steps, held] = await Promise.all([workspaceCosts(db), costByStep(db), heldBatches(db)]);
   const over = workspaces.filter((w) => w.cost.over).length;
 
   return (
@@ -38,6 +39,23 @@ async function Costs() {
           {over === 0 ? "No workspace is over budget." : `${over} ${over === 1 ? "workspace is" : "workspaces are"} over budget.`}
         </p>
       </div>
+
+      {held.length > 0 && (
+        <div className="rounded-[18px] border border-orange/40 p-6">
+          <h2 className="text-[19px] font-medium tracking-[-0.015em]">Writing held by the cost guard</h2>
+          <p className="mt-1 text-soft">These workspaces are over budget. Release a batch to let the Writer start it.</p>
+          <ul className="mt-4 flex flex-col divide-y divide-hairline">
+            {held.map((h) => (
+              <li key={h.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <span>
+                  {h.workspace} · {h.campaign} · {h.leadCount.toLocaleString("en-US")} leads
+                </span>
+                <ReleaseButton batchId={h.id} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="overflow-x-auto rounded-[18px] border border-hairline p-6">
         <table className="w-full text-left text-sm">

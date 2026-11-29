@@ -2,7 +2,7 @@
 // batch, and our own cost guard. Pure reads, except the explicit writers at
 // the bottom.
 import { and, eq, gte, lt, sql } from "drizzle-orm";
-import { agentEvent, emailMessage, topUp, usageEvent, workspaceBilling, type UsageKind } from "@/db/schema";
+import { agentEvent, emailMessage, organization, topUp, usageEvent, workspaceBilling, type UsageKind } from "@/db/schema";
 import type { EventDb } from "@/lib/events/track";
 import { COST_TARGET_SHARE, PLANS_BY_ID, TOP_UP_PACKS, TRIAL_COST_BUDGET_MICROS, type Plan } from "./plans";
 
@@ -30,7 +30,28 @@ export function currentPeriod(anchor: Date, plan: Plan, now: Date): Period {
 
 /** The workspace's billing row, created as a trial the first time it's needed. */
 export async function getBilling(db: EventDb, workspaceId: string): Promise<Billing> {
-  await db.insert(workspaceBilling).values({ workspaceId }).onConflictDoNothing();
+  // The trial starts when the workspace was created, so nothing used before
+  // this row existed falls outside the period.
+  await db
+    .insert(workspaceBilling)
+    .select(
+      db
+        .select({
+          workspaceId: organization.id,
+          plan: sql`'trial'::plan`.as("plan"),
+          interval: sql`'month'::billing_interval`.as("interval"),
+          status: sql`'trialing'::billing_status`.as("status"),
+          periodAnchor: organization.createdAt,
+          topUpCapCents: sql`0`.as("top_up_cap_cents"),
+          stripeCustomerId: sql`null`.as("stripe_customer_id"),
+          stripeSubscriptionId: sql`null`.as("stripe_subscription_id"),
+          createdAt: sql`now()`.as("created_at"),
+          updatedAt: sql`now()`.as("updated_at"),
+        })
+        .from(organization)
+        .where(eq(organization.id, workspaceId)),
+    )
+    .onConflictDoNothing();
   const [row] = await db.select().from(workspaceBilling).where(eq(workspaceBilling.workspaceId, workspaceId));
   return row;
 }

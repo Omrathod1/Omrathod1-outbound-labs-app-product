@@ -17,12 +17,12 @@ Product and engineering decisions, newest last. Add a row when Om decides someth
 | D11 | 2026-11-29 | Drop calls and Aircall from the site | Phase 0 site fix |
 | D12 | 2026-11-29 | Customers send from their own lookalike domains by default, not a shared pool | Shapes mailbox setup and U4 sender identity |
 | D13 | 2026-11-29 | Founders are the first paid segment. Agency workspaces stay in Phase 3 | Onboarding and copy aim at founders |
+| D14 | 2026-11-29 | The Writer writes a full email sequence per lead on a mid-priced model (Claude Sonnet 5.5), not a segment template | Batch API at half price, profile cached, thinking off. `src/lib/writer` |
 
 ## Open
 
 | Question | Recommendation | Built as |
 |----------|----------------|----------|
 | What happens when a workspace uses up its plan? | Top-up packs the owner buys with a click, up to a monthly cap they set (default $0). Never auto-upgrade | Built that way; pausing at the limit is the default while the cap is $0 |
-| How does the Writer write emails, given cost? | The top model writes each segment's sequence once; a cheap model writes each lead's first line. Batch API and prompt caching | Not built yet |
 | Included contacts per plan and contact pack price | Set from the Inbound Labs cost per verified contact so data stays under about 30% of revenue (D6) | Provisional: Trial 100, Growth 1,000, Scale 5,000; no contact packs |
 | Email top-up pack price | 1,000 emails for $30, Growth's price per email | Provisional |

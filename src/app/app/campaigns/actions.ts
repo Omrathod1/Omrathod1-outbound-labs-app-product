@@ -13,6 +13,7 @@ import {
   resumeCampaign,
 } from "@/lib/campaigns/ledger";
 import { createSampleCampaign } from "@/lib/campaigns/sample";
+import { WriterError, requestWriting } from "@/lib/writer/run";
 import { requireSession } from "@/lib/session";
 
 export type ActionState = { error?: string };
@@ -84,4 +85,23 @@ export async function createSampleAction(): Promise<void> {
   const { workspaceId } = await context();
   const c = await createSampleCampaign(getDb(), workspaceId);
   redirect(`/app/campaigns/${c.id}`);
+}
+
+export async function writeEmailsAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  const { userId, workspaceId } = await context();
+  try {
+    await requestWriting(getDb(), {
+      workspaceId,
+      userId,
+      campaignId: id.parse(form.get("campaignId")),
+      language: String(form.get("language") ?? ""),
+      steps: Number(form.get("steps")),
+    });
+  } catch (err) {
+    if (err instanceof WriterError) return { error: `${err.message} Nothing was written or sent.` };
+    if (err instanceof z.ZodError) return { error: "That link isn't valid. Reload the page and try again." };
+    throw err;
+  }
+  refresh();
+  return {};
 }

@@ -8,6 +8,10 @@ import { getDb } from "@/db";
 import { ChargePreview } from "@/components/charge-preview";
 import { getUsage, previewBatch } from "@/lib/billing/usage";
 import { getCampaignReview } from "@/lib/campaigns/queries";
+import { listResearchRuns } from "@/lib/research/run";
+import { writerStatus } from "@/lib/writer/run";
+import { Refresher } from "../../research/[id]/refresher";
+import { WriteForm } from "./write-form";
 import { requireSession } from "@/lib/session";
 import { ActionButton } from "../action-button";
 import { approveAction, pauseAction, removeEmailAction, removeLeadAction, resumeAction } from "../actions";
@@ -36,11 +40,17 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
   if (!z.string().uuid().safeParse(id).success) notFound();
 
   const db = getDb();
-  const [review, usage] = await Promise.all([
+  const [review, usage, batches, profiles] = await Promise.all([
     getCampaignReview(db, session.activeOrganizationId, id),
     getUsage(db, session.activeOrganizationId),
+    writerStatus(db, session.activeOrganizationId, id),
+    listResearchRuns(db, session.activeOrganizationId, 10),
   ]);
   if (!review) notFound();
+  const writing = batches.find((b) => b.status === "queued" || b.status === "held" || b.status === "submitted");
+  const hasProfile = profiles.some((r) => r.status === "succeeded");
+  const last = batches[0];
+  const lastNote = !writing && last && (last.status === "failed" || last.failed > 0) ? last.note : null;
   const { campaign: c, leads, approvals, totalLeads, toApprove, leadsToApprove } = review;
 
   const reviewing = c.status === "awaiting_approval";
@@ -58,12 +68,25 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
           </p>
         )}
         {reviewing && <ChargePreview preview={previewBatch(usage, "email", toApprove)} />}
-        {c.status === "draft" && (
+        {c.status === "draft" && writing && (
+          <>
+            <Refresher everyMs={15_000} />
+            <p className="text-[19px] text-soft">
+              {writing.status === "held"
+                ? writing.note
+                : `The Writer is writing ${c.language} emails for ${plural(writing.leadCount, "lead", "leads")}. This usually takes under an hour. The campaign comes to you for approval when it's done, and nothing sends before that.`}
+            </p>
+          </>
+        )}
+        {c.status === "draft" && !writing && (
           <p className="text-[19px] text-soft">
-            {plural(totalLeads, "lead", "leads")}, no emails written yet. Once the Writer drafts them, the campaign comes
-            to you for approval. Nothing sends before that.
+            {plural(totalLeads, "lead", "leads")}, no emails written yet.{" "}
+            {hasProfile
+              ? "The Writer writes a full sequence for each lead from your business profile. The campaign then comes to you for approval. Nothing sends before that."
+              : "The Writer needs your business profile to write from."}
           </p>
         )}
+        {lastNote && <p className="text-sm text-amber">{lastNote}</p>}
         {c.status === "approved" && (
           <p className="text-[19px] text-soft">Approved. The Sender sends only the emails below, exactly as approved.</p>
         )}
@@ -82,13 +105,16 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
               pendingLabel="Approving"
             />
           )}
-          {c.status === "draft" && (
-          <p className="text-[19px] text-soft">
-            {plural(totalLeads, "lead", "leads")}, no emails written yet. Once the Writer drafts them, the campaign comes
-            to you for approval. Nothing sends before that.
-          </p>
-        )}
-        {c.status === "approved" && (
+          {c.status === "draft" && !writing && (
+            hasProfile ? (
+              <WriteForm campaignId={c.id} language={c.language} steps={c.sequenceSteps} />
+            ) : (
+              <Link href="/app/research" className="btn-primary px-4 py-2.5 font-medium">
+                Build your business profile first
+              </Link>
+            )
+          )}
+          {c.status === "approved" && (
             <ActionButton action={pauseAction} fields={fields} label="Pause campaign" pendingLabel="Pausing" />
           )}
           {c.status === "paused" && (

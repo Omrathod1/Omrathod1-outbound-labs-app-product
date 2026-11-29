@@ -59,7 +59,7 @@ test/               test helpers
 
 The Sender only sends what the approval ledger has queued. Until a mailbox provider is connected (`src/worker/mailer.ts`), approved emails wait.
 
-The worker also checks for research requests every 3 seconds and runs the Researcher (`src/lib/research`). It needs `ANTHROPIC_API_KEY`; without it, requests stay queued and start once the key is set and the worker restarts. A run stuck in "running" for 10 minutes goes back in the queue, and fails after 3 tries.
+The worker also runs the Writer every minute (submitting and collecting Message Batches, `src/lib/writer`) and checks for research requests every 3 seconds and runs the Researcher (`src/lib/research`). It needs `ANTHROPIC_API_KEY`; without it, requests stay queued and start once the key is set and the worker restarts. A run stuck in "running" for 10 minutes goes back in the queue, and fails after 3 tries.
 
 ## Recording agent steps
 

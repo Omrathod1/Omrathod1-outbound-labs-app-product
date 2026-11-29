@@ -4,3 +4,4 @@ export * from "./campaigns";
 export * from "./imports";
 export * from "./research";
 export * from "./billing";
+export * from "./writer";

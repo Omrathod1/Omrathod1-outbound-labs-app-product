@@ -1,6 +1,6 @@
 // Our provider cost across workspaces, for the staff cost page.
-import { desc, sql } from "drizzle-orm";
-import { agentEvent, organization } from "@/db/schema";
+import { desc, eq, sql } from "drizzle-orm";
+import { agentEvent, campaign, organization, writeBatch } from "@/db/schema";
 import type { EventDb } from "@/lib/events/track";
 import { costStatus, getUsage, type CostStatus, type UsageSummary } from "./usage";
 
@@ -35,4 +35,15 @@ export async function costByStep(db: EventDb) {
     .where(sql`${agentEvent.occurredAt} > now() - interval '30 days'`)
     .groupBy(agentEvent.agent, agentEvent.step)
     .orderBy(desc(micros));
+}
+
+/** Writer batches the cost guard is holding, oldest first. */
+export async function heldBatches(db: EventDb) {
+  return db
+    .select({ id: writeBatch.id, leadCount: writeBatch.leadCount, workspace: organization.name, campaign: campaign.name })
+    .from(writeBatch)
+    .innerJoin(organization, eq(organization.id, writeBatch.workspaceId))
+    .innerJoin(campaign, eq(campaign.id, writeBatch.campaignId))
+    .where(eq(writeBatch.status, "held"))
+    .orderBy(writeBatch.createdAt);
 }
