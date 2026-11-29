@@ -61,6 +61,8 @@ export const campaign = pgTable(
     language: text().notNull().default("English"),
     /** Emails per lead: the first plus follow-ups. */
     sequenceSteps: integer().notNull().default(2),
+    /** The Strategist's segment this campaign targets, if any. No foreign key, so removing old research never breaks a campaign. */
+    segmentId: uuid(),
     ...timestamps,
   },
   (t) => [index().on(t.workspaceId, t.status)],

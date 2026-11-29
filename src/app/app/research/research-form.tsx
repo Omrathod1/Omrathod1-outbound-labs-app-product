@@ -28,7 +28,7 @@ export function ResearchForm() {
         QUESTIONS.map((q) => (
           <label key={q.name} className="flex flex-col gap-1.5">
             <span className="text-sm text-soft">{q.label}</span>
-            <input name={q.name} placeholder={q.placeholder} required minLength={3} maxLength={500} className={input} />
+            <input name={q.name} placeholder={q.placeholder} required minLength={2} maxLength={500} className={input} />
           </label>
         ))
       )}

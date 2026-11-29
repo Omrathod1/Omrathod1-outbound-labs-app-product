@@ -5,7 +5,7 @@ import { createCampaign, removeLead } from "@/lib/campaigns/ledger";
 import type { BusinessProfile } from "@/lib/research/profile";
 import { createTestDb, seedWorkspace } from "../../../test/db";
 import { costMicros, type WriteRequest, type WriteResult, type WriterBatchClient } from "./batch-client";
-import { checkSequence } from "./prompt";
+import { buildSystem, checkSequence, threadSubjects } from "./prompt";
 import { WriterError, processWriterQueue, releaseHeldBatch, requestWriting } from "./run";
 
 let t: Awaited<ReturnType<typeof createTestDb>>;
@@ -217,5 +217,32 @@ describe("costMicros", () => {
   it("prices batch tokens at half the Sonnet 5.5 rate", () => {
     // 1,000 input at $1/M, 1,000 output at $5/M, 10,000 cache reads at $0.05/M.
     expect(costMicros({ input_tokens: 1000, output_tokens: 1000, cache_read_input_tokens: 10_000 })).toBe(1000 + 5000 + 500);
+  });
+});
+
+describe("playbook checks", () => {
+  const ok = { subject: "route planning", body: "Hi Sam,\n\nPlanning 40 routes by hand eats the morning.\n\nWorth a look?\n\nBest" };
+  it("rejects generic openers, hype, exclamation marks and long emails", () => {
+    expect(checkSequence({ emails: [{ ...ok, body: "I hope this finds you well. " + ok.body }] }, 1)).toEqual(['email 1 uses "hope this finds you well"']);
+    expect(checkSequence({ emails: [{ ...ok, body: ok.body + " Great news!" }] }, 1)).toEqual(["email 1 has an exclamation mark"]);
+    expect(checkSequence({ emails: [{ ...ok, body: "word ".repeat(111) }] }, 1)).toEqual(["email 1 is over 110 words"]);
+    expect(checkSequence({ emails: [ok, { subject: "x", body: "Just checking in on this." }] }, 2)).toEqual(['email 2 uses "just checking in"']);
+    expect(checkSequence({ emails: [ok] }, 1)).toEqual([]);
+  });
+
+  it("puts the segment's pains, triggers and proof in the Writer's brief", () => {
+    const system = buildSystem(
+      profile,
+      { language: "English", steps: 3, followUpDays: 3 },
+      { name: "Couriers", description: "d", why: "w", angle: "Lead with missed deliveries", insight: { pains: ["routes by hand"], triggers: ["hiring dispatchers"], proofToUse: ["Scheduling and dispatch"] } },
+    );
+    expect(system).toContain("routes by hand");
+    expect(system).toContain("hiring dispatchers");
+    expect(system).toContain("The last follow-up is the polite close.");
+    expect(system).toContain("top SDR");
+  });
+
+  it("threads follow-ups under the first subject", () => {
+    expect(threadSubjects({ emails: [ok, { subject: "other", body: "b" }] }).emails.map((e) => e.subject)).toEqual(["route planning", "route planning"]);
   });
 });

@@ -5,6 +5,8 @@ import { researchRun, type ResearchInput } from "@/db/schema";
 import { withAgentStep, type EventDb } from "@/lib/events/track";
 import { FetchError, normaliseUrl, readSite, type Page } from "./fetch-site";
 import { keepTraceableClaims, type BusinessProfile } from "./profile";
+import { StrategistError, type SegmentStrategist } from "@/lib/strategist/propose";
+import { proposeSegments } from "@/lib/strategist/run";
 import { ProfileError, type ProfileWriter } from "./writer";
 
 export class ResearchInputError extends Error {}
@@ -21,7 +23,7 @@ export type ResearchRequest =
 
 function cleanAnswer(value: string, label: string) {
   const v = value.trim().replace(/\s+/g, " ");
-  if (v.length < 3) throw new ResearchInputError(`Answer "${label}" in a few words.`);
+  if (v.length < 2) throw new ResearchInputError(`Answer "${label}" in a few words.`);
   if (v.length > 500) throw new ResearchInputError(`Keep "${label}" under 500 characters.`);
   return v;
 }
@@ -89,6 +91,8 @@ export async function claimNextResearch(db: EventDb) {
 export type ResearchDeps = {
   writer: ProfileWriter;
   readSite?: (url: string) => Promise<Page[]>;
+  /** Proposes segments once the profile is saved. A failure here doesn't fail the research. */
+  strategist?: SegmentStrategist;
 };
 
 type Run = typeof researchRun.$inferSelect;
@@ -130,6 +134,11 @@ export async function runResearch(db: EventDb, deps: ResearchDeps, run: Run): Pr
         error: null,
       })
       .where(eq(researchRun.id, run.id));
+    if (deps.strategist) {
+      await proposeSegments(db, deps.strategist, run, built.profile).catch((err: unknown) => {
+        if (!(err instanceof StrategistError)) console.error("[research] segments failed", err);
+      });
+    }
     return "succeeded";
   } catch (err) {
     const message =

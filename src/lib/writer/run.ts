@@ -9,7 +9,8 @@ import { LedgerError, submitForApproval } from "@/lib/campaigns/ledger";
 import { trackAgentStep, type EventDb } from "@/lib/events/track";
 import { readStoredProfile } from "@/lib/research/profile";
 import { costMicros, WRITER_MODEL, type WriterBatchClient } from "./batch-client";
-import { LANGUAGES, MAX_STEPS, buildLeadMessage, buildSystem, checkSequence, parseSequence } from "./prompt";
+import { getSegment } from "@/lib/strategist/run";
+import { LANGUAGES, MAX_STEPS, buildLeadMessage, buildSystem, checkSequence, parseSequence, threadSubjects } from "./prompt";
 
 export class WriterError extends Error {}
 
@@ -18,7 +19,7 @@ export const LEADS_PER_BATCH = 5_000;
 
 export async function requestWriting(
   db: EventDb,
-  input: { workspaceId: string; campaignId: string; userId: string | null; language: string; steps: number },
+  input: { workspaceId: string; campaignId: string; userId: string | null; language: string; steps: number; segmentId?: string | null },
 ) {
   if (!(LANGUAGES as readonly string[]).includes(input.language)) throw new WriterError("Pick a language from the list.");
   if (!Number.isInteger(input.steps) || input.steps < 1 || input.steps > MAX_STEPS) {
@@ -50,7 +51,13 @@ export async function requestWriting(
   const leads = await unwrittenLeads(db, c.id);
   if (leads.length === 0) throw new WriterError("Every lead in this campaign already has emails.");
 
-  await db.update(campaign).set({ language: input.language, sequenceSteps: input.steps }).where(eq(campaign.id, c.id));
+  if (input.segmentId && !(await getSegment(db, input.workspaceId, input.segmentId))) {
+    throw new WriterError("That segment isn't in this workspace. Reload the page and pick again.");
+  }
+  await db
+    .update(campaign)
+    .set({ language: input.language, sequenceSteps: input.steps, segmentId: input.segmentId ?? null })
+    .where(eq(campaign.id, c.id));
   const rows = [];
   for (let i = 0; i < leads.length; i += LEADS_PER_BATCH) {
     rows.push({
@@ -123,7 +130,8 @@ export async function submitQueued(db: EventDb, client: WriterBatchClient) {
       continue;
     }
 
-    const system = buildSystem(profile, { language: c.language, steps: c.sequenceSteps, followUpDays: c.followUpDays });
+    const seg = c.segmentId ? await getSegment(db, b.workspaceId, c.segmentId) : null;
+    const system = buildSystem(profile, { language: c.language, steps: c.sequenceSteps, followUpDays: c.followUpDays }, seg);
     const started = Date.now();
     try {
       const providerBatchId = await client.submit(leads.map((l) => ({ customId: l.id, system, user: buildLeadMessage(l) })));
@@ -140,7 +148,7 @@ export async function submitQueued(db: EventDb, client: WriterBatchClient) {
         status: "succeeded",
         durationMs: Date.now() - started,
         count: leads.length,
-        metadata: { model: WRITER_MODEL, language: c.language, steps: c.sequenceSteps },
+        metadata: { model: WRITER_MODEL, language: c.language, steps: c.sequenceSteps, segmentId: c.segmentId },
       });
       submitted++;
     } catch (err) {
@@ -188,7 +196,8 @@ export async function collectFinished(db: EventDb, client: WriterBatchClient) {
         fail(r.reason);
         continue;
       }
-      const seq = parseSequence(r.text);
+      const parsed = parseSequence(r.text);
+      const seq = parsed ? threadSubjects(parsed) : null;
       const problems = seq ? checkSequence(seq, c.sequenceSteps) : ["the answer wasn't valid"];
       if (!seq || problems.length) {
         fail(`Didn't pass our checks: ${problems[0]}.`);

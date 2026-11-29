@@ -45,13 +45,26 @@ export async function runSenderTick(db: EventDb, mailer: Mailer | null, runId: s
       .from(lead)
       .where(inArray(lead.id, queued.map((q) => q.leadId)));
     const emailOf = new Map(recipients.map((r) => [r.id, r.email]));
+    // Follow-ups reply to the lead's first email so they thread in the inbox.
+    const firsts = await db
+      .select({ leadId: emailMessage.leadId, providerMessageId: emailMessage.providerMessageId })
+      .from(emailMessage)
+      .where(and(inArray(emailMessage.leadId, queued.map((q) => q.leadId)), eq(emailMessage.sequenceStep, 1), eq(emailMessage.status, "sent")));
+    const firstOf = new Map(firsts.map((f) => [f.leadId, f.providerMessageId ?? undefined]));
 
     let sent = 0;
     let failed = 0;
     const started = Date.now();
     for (const e of queued) {
       const outcome = await mailer
-        .send({ emailId: e.id, workspaceId: c.workspaceId, to: emailOf.get(e.leadId)!, subject: e.subject, body: e.body })
+        .send({
+          emailId: e.id,
+          workspaceId: c.workspaceId,
+          to: emailOf.get(e.leadId)!,
+          subject: e.subject,
+          body: e.body,
+          inReplyTo: e.sequenceStep > 1 ? firstOf.get(e.leadId) : undefined,
+        })
         .catch((err: unknown) => ({ ok: false as const, reason: err instanceof Error ? err.message : String(err) }));
       if (outcome.ok) {
         await markEmailSent(db, e.id, outcome.providerMessageId);

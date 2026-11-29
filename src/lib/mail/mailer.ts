@@ -9,6 +9,8 @@ export type OutgoingEmail = {
   to: string;
   subject: string;
   body: string;
+  /** For follow-ups: the provider id of the first email, so it threads as a reply. */
+  inReplyTo?: string;
 };
 
 export type SendResult = { ok: true; providerMessageId: string } | { ok: false; reason: string };

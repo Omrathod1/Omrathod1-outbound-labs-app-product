@@ -9,6 +9,7 @@ import { ChargePreview } from "@/components/charge-preview";
 import { getUsage, previewBatch } from "@/lib/billing/usage";
 import { getCampaignReview } from "@/lib/campaigns/queries";
 import { listResearchRuns } from "@/lib/research/run";
+import { currentSegments } from "@/lib/strategist/run";
 import { writerStatus } from "@/lib/writer/run";
 import { Refresher } from "../../research/[id]/refresher";
 import { WriteForm } from "./write-form";
@@ -40,11 +41,12 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
   if (!z.string().uuid().safeParse(id).success) notFound();
 
   const db = getDb();
-  const [review, usage, batches, profiles] = await Promise.all([
+  const [review, usage, batches, profiles, segments] = await Promise.all([
     getCampaignReview(db, session.activeOrganizationId, id),
     getUsage(db, session.activeOrganizationId),
     writerStatus(db, session.activeOrganizationId, id),
     listResearchRuns(db, session.activeOrganizationId, 10),
+    currentSegments(db, session.activeOrganizationId),
   ]);
   if (!review) notFound();
   const writing = batches.find((b) => b.status === "queued" || b.status === "held" || b.status === "submitted");
@@ -107,7 +109,13 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
           )}
           {c.status === "draft" && !writing && (
             hasProfile ? (
-              <WriteForm campaignId={c.id} language={c.language} steps={c.sequenceSteps} />
+              <WriteForm
+                campaignId={c.id}
+                language={c.segmentId ? c.language : (segments[0]?.language ?? c.language)}
+                steps={c.sequenceSteps}
+                segmentId={c.segmentId}
+                segments={segments.map((sg) => ({ id: sg.id, name: sg.name, fitScore: sg.fitScore, language: sg.language }))}
+              />
             ) : (
               <Link href="/app/research" className="btn-primary px-4 py-2.5 font-medium">
                 Build your business profile first

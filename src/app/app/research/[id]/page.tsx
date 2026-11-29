@@ -6,6 +6,7 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { readStoredProfile, type SourcedClaim } from "@/lib/research/profile";
 import { getResearchRun, queuePosition } from "@/lib/research/run";
+import { segmentsForRun } from "@/lib/strategist/run";
 import { requireSession } from "@/lib/session";
 import { Refresher } from "./refresher";
 
@@ -27,6 +28,17 @@ function sourceLabel(source: string) {
   } catch {
     return source;
   }
+}
+
+function List({ title, items }: { title: string; items: string[] }) {
+  return (
+    <div>
+      <h4 className="label">{title}</h4>
+      <ul className="mt-1.5 flex flex-col gap-1 text-soft">
+        {items.length ? items.map((x, i) => <li key={i}>{x}</li>) : <li className="text-dim">None given</li>}
+      </ul>
+    </div>
+  );
 }
 
 function Claims({ title, items, empty }: { title: string; items: SourcedClaim[]; empty: string }) {
@@ -61,7 +73,10 @@ async function Run({ params }: { params: Promise<{ id: string }> }) {
   if (!session.activeOrganizationId) redirect("/app");
   if (!z.string().uuid().safeParse(id).success) notFound();
   const db = getDb();
-  const run = await getResearchRun(db, session.activeOrganizationId, id);
+  const [run, segments] = await Promise.all([
+    getResearchRun(db, session.activeOrganizationId, id),
+    segmentsForRun(db, session.activeOrganizationId, id),
+  ]);
   if (!run) notFound();
 
   const subject = run.input.kind === "url" ? new URL(run.input.url).hostname.replace(/^www\./, "") : "your answers";
@@ -140,21 +155,63 @@ async function Run({ params }: { params: Promise<{ id: string }> }) {
         <Claims title="What sets you apart" items={profile.differentiators} empty="Nothing stated." />
       </div>
 
-      <div className="rounded-[18px] border border-hairline p-6">
-        <h2 className="label">Likely buyers</h2>
-        <ul className="mt-2 flex flex-col gap-2">
-          {profile.buyers.map((b, i) => (
-            <li key={i}>
-              <span className="font-medium">{b.segment}</span> <span className="text-soft">{b.why}</span>
-            </li>
+      {segments.length > 0 ? (
+        <div className="flex flex-col gap-4">
+          <div>
+            <h2 className="text-[19px] font-medium tracking-[-0.015em]">Segments to email, best fit first</h2>
+            <p className="mt-1 text-soft">
+              The Strategist scores each segment out of 100: problem fit (40), proof (25), how easy they are to find (20) and
+              ability to pay (15). Pick one when you write a campaign.
+            </p>
+          </div>
+          {segments.map((sg) => (
+            <article key={sg.id} className="rounded-[18px] border border-hairline p-6">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="max-w-2xl">
+                  <h3 className="text-[19px] font-medium tracking-[-0.015em]">{sg.name}</h3>
+                  <p className="mt-1 text-soft">{sg.description}</p>
+                </div>
+                <p className="font-mono text-[28px] leading-none" aria-label={`Fit score ${sg.fitScore} out of 100`}>
+                  {sg.fitScore}
+                  <span className="text-sm text-dim">/100</span>
+                </p>
+              </div>
+              <p className="mt-3">{sg.why}</p>
+              <div className="mt-4 grid gap-4 text-sm md:grid-cols-3">
+                <List title="Their pains" items={sg.insight.pains} />
+                <List title="What makes it urgent" items={sg.insight.triggers} />
+                <List title="Who to skip" items={sg.insight.disqualifiers} />
+              </div>
+              <p className="mt-4 text-sm text-dim">
+                Opening angle: {sg.angle}
+                <br />
+                Contacts: {[...sg.filters.buyerTitles, ...sg.filters.championTitles].join(", ") || "not set"} · Size:{" "}
+                {sg.filters.companySizes.join(", ") || "any"} · Where: {sg.filters.regions.join(", ") || "any"} · Language:{" "}
+                {sg.language}
+                <br />
+                Score: problem {sg.fit.problemFit}/40, proof {sg.fit.proof}/25, reach {sg.fit.reachability}/20, budget{" "}
+                {sg.fit.abilityToPay}/15
+              </p>
+            </article>
           ))}
-        </ul>
-        <p className="mt-4 text-sm text-dim">
-          Regions: {profile.regions.length ? profile.regions.join(", ") : "not stated"} · Languages:{" "}
-          {profile.languages.length ? profile.languages.join(", ") : "not stated"}
-        </p>
-        <p className="mt-1 text-sm text-dim">The Strategist will turn these into scored segments in a later step.</p>
-      </div>
+        </div>
+      ) : (
+        <div className="rounded-[18px] border border-hairline p-6">
+          <h2 className="label">Likely buyers</h2>
+          <ul className="mt-2 flex flex-col gap-2">
+            {profile.buyers.map((b, i) => (
+              <li key={i}>
+                <span className="font-medium">{b.segment}</span> <span className="text-soft">{b.why}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-4 text-sm text-dim">
+            Regions: {profile.regions.length ? profile.regions.join(", ") : "not stated"} · Languages:{" "}
+            {profile.languages.length ? profile.languages.join(", ") : "not stated"}
+          </p>
+          <p className="mt-1 text-sm text-dim">Scored segments appear here once the Strategist has looked at this profile.</p>
+        </div>
+      )}
 
       {profile.gaps.length > 0 && (
         <div className="rounded-[18px] border border-hairline p-6">

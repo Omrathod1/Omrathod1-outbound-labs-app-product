@@ -61,6 +61,10 @@ The Sender only sends what the approval ledger has queued. Until a mailbox provi
 
 The worker also runs the Writer every minute (submitting and collecting Message Batches, `src/lib/writer`) and checks for research requests every 3 seconds and runs the Researcher (`src/lib/research`). It needs `ANTHROPIC_API_KEY`; without it, requests stay queued and start once the key is set and the worker restarts. A run stuck in "running" for 10 minutes goes back in the queue, and fails after 3 tries.
 
+## The playbook
+
+`src/lib/playbook` holds how the Strategist picks segments and how the Writer writes, in plain words, plus the checks every email must pass. Change it there and every new campaign follows.
+
 ## Recording agent steps
 
 Every agent step writes one row to `agent_event`. Wrap the step:

@@ -48,9 +48,9 @@ export function anthropicBatchClient(apiKey: string): WriterBatchClient {
           params: {
             model: WRITER_MODEL,
             max_tokens: 4000,
-            // Thinking off and low effort: short emails don't need it, and it keeps output tokens down.
+            // Thinking off keeps output tokens down; medium effort keeps the writing careful.
             thinking: { type: "between_tools" },
-            output_config: { effort: "low", format: { type: "json_schema", schema: format.schema } },
+            output_config: { effort: "medium", format: { type: "json_schema", schema: format.schema } },
             system: [{ type: "text", text: r.system, cache_control: { type: "ephemeral" } }],
             messages: [{ role: "user", content: r.user }],
           },

@@ -96,6 +96,7 @@ export async function writeEmailsAction(_prev: ActionState, form: FormData): Pro
       campaignId: id.parse(form.get("campaignId")),
       language: String(form.get("language") ?? ""),
       steps: Number(form.get("steps")),
+      segmentId: form.get("segmentId") ? id.parse(form.get("segmentId")) : null,
     });
   } catch (err) {
     if (err instanceof WriterError) return { error: `${err.message} Nothing was written or sent.` };

@@ -12,6 +12,7 @@ import * as schema from "@/db/schema";
 import { runSenderTick } from "@/lib/sender/tick";
 import { processResearchQueue } from "@/lib/research/run";
 import { anthropicWriter } from "@/lib/research/writer";
+import { anthropicStrategist } from "@/lib/strategist/propose";
 import { anthropicBatchClient } from "@/lib/writer/batch-client";
 import { processWriterQueue } from "@/lib/writer/run";
 import { mailerFromEnv } from "./mailer";
@@ -48,11 +49,12 @@ async function main() {
   let researchBusy: Promise<unknown> = Promise.resolve();
   if (apiKey) {
     const writer = anthropicWriter(apiKey);
+    const strategist = anthropicStrategist(apiKey);
     let running = false;
     researchTimer = setInterval(() => {
       if (running) return;
       running = true;
-      researchBusy = processResearchQueue(db, { writer })
+      researchBusy = processResearchQueue(db, { writer, strategist })
         .then((n) => n && console.log(`[worker] research runs finished: ${n}`))
         .catch((err) => console.error("[worker] research loop error", err))
         .finally(() => (running = false));

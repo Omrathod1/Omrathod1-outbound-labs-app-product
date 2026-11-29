@@ -120,6 +120,18 @@ describe("runSenderTick", () => {
     expect((await runSenderTick(t.db, mailer, "r")).overPlan).toEqual([workspaceId]);
     expect(sent).toHaveLength(1);
   });
+
+  it("threads follow-ups under the first email", async () => {
+    const id = await approvedCampaign();
+    await t.db.update(campaign).set({ followUpDays: 0 }).where(eq(campaign.id, id));
+    const { mailer, sent } = fakeMailer();
+    await runSenderTick(t.db, mailer, "r");
+    await runSenderTick(t.db, mailer, "r");
+    const followUps = sent.filter((e) => e.subject.startsWith("Re:"));
+    expect(followUps).toHaveLength(3);
+    expect(followUps.every((e) => e.inReplyTo?.startsWith("msg_"))).toBe(true);
+    expect(sent.filter((e) => !e.subject.startsWith("Re:")).every((e) => e.inReplyTo === undefined)).toBe(true);
+  });
 });
 
 async function seedSentEmails(n: number) {

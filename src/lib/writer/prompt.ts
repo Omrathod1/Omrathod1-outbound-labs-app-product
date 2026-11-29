@@ -3,6 +3,7 @@
 // identical for every lead in a campaign, so it's cached and billed once at
 // full price, then at the cache-read price for every other lead.
 import { z } from "zod";
+import { WORD_LIMITS, WRITER_PLAYBOOK, findBannedPhrase, wordCount } from "@/lib/playbook";
 import type { BusinessProfile } from "@/lib/research/profile";
 
 /** Languages the Writer offers (P6). */
@@ -19,8 +20,8 @@ export const MAX_STEPS = 3;
 export const EmailSequence = z.object({
   emails: z.array(
     z.object({
-      subject: z.string().describe("Short, plain subject line, under 60 characters, no clickbait."),
-      body: z.string().describe("Plain-text body. Greeting, 2 to 4 short paragraphs, sign-off line without a name."),
+      subject: z.string().describe("For the first email: 2 to 5 plain words. Follow-ups repeat the first subject exactly."),
+      body: z.string().describe("Plain-text body with line breaks between short paragraphs. Greeting, the message, then a short sign-off without a name."),
     }),
   ),
 });
@@ -35,7 +36,15 @@ export type LeadFacts = {
 
 export type CampaignSettings = { language: string; steps: number; followUpDays: number };
 
-export function buildSystem(profile: BusinessProfile, settings: CampaignSettings): string {
+export type SegmentBrief = {
+  name: string;
+  description: string;
+  why: string;
+  angle: string;
+  insight: { pains: string[]; triggers: string[]; proofToUse: string[] };
+};
+
+export function buildSystem(profile: BusinessProfile, settings: CampaignSettings, segment: SegmentBrief | null = null): string {
   const facts = {
     company: profile.companyName,
     oneLiner: profile.oneLiner,
@@ -43,26 +52,35 @@ export function buildSystem(profile: BusinessProfile, settings: CampaignSettings
     pricing: profile.pricing.map((c) => c.text),
     proof: profile.proof.map((c) => c.text),
     differentiators: profile.differentiators.map((c) => c.text),
-    buyers: profile.buyers,
     regions: profile.regions,
   };
-  return `You write cold outreach emails for ${profile.companyName}, to be reviewed by a person before anything sends.
+  const audience = segment
+    ? {
+        segment: segment.name,
+        whoTheyAre: segment.description,
+        whyTheydBuy: segment.why,
+        openingAngle: segment.angle,
+        theirPains: segment.insight.pains,
+        whatMakesItUrgent: segment.insight.triggers,
+        proofToLeadWith: segment.insight.proofToUse,
+      }
+    : { segment: "Not set. Infer the most likely problem from the lead's title and company, using the likely buyers below.", likelyBuyers: profile.buyers };
+  const sequence =
+    settings.steps === 1
+      ? "Write 1 email: the first email only."
+      : `Write ${settings.steps} emails: the first email and ${settings.steps - 1} follow-up${settings.steps > 2 ? "s" : ""}, each sent ${settings.followUpDays} days after the one before if there's no reply.${settings.steps > 2 ? " The last follow-up is the polite close." : ""}`;
 
-Write ${settings.steps} ${settings.steps === 1 ? "email" : "emails"} for the lead you're given: a first email${
-    settings.steps > 1 ? ` and ${settings.steps - 1} short follow-up${settings.steps > 2 ? "s" : ""}, each sent ${settings.followUpDays} days after the one before if there's no reply` : ""
-  }. Write in ${settings.language}.
+  return `You are a top SDR writing cold email for ${profile.companyName}. Every email is reviewed by a person before anything sends, and the goal is a reply from the right person that leads to a meeting.
 
-Rules:
-- Only state facts about ${profile.companyName} that appear in the business facts below. Never invent customers, numbers, prices, results or features.
-- About the lead, use only the details given. Don't claim to have read their posts or news.
-- Plain text. No links, no images, no placeholders like [Name] or {company}, no emoji, no exclamation marks.
-- Short: the first email under 120 words, follow-ups under 70.
-- One clear, low-effort ask, such as a reply or a short call.
-- Follow-ups add something new and don't repeat "just following up".
-- If a detail like the first name is missing, write around it naturally.
+${WRITER_PLAYBOOK}
 
-Business facts:
-${JSON.stringify(facts, null, 2)}`;
+${sequence} Write in ${settings.language}. If a detail like the first name is unknown, write around it naturally.
+
+Business facts (the only facts you may state about ${profile.companyName}):
+${JSON.stringify(facts, null, 2)}
+
+Audience:
+${JSON.stringify(audience, null, 2)}`;
 }
 
 export function buildLeadMessage(lead: LeadFacts): string {
@@ -81,12 +99,25 @@ export function checkSequence(seq: EmailSequence, steps: number): string[] {
   const problems: string[] = [];
   if (seq.emails.length !== steps) problems.push(`expected ${steps} emails, got ${seq.emails.length}`);
   seq.emails.forEach((e, i) => {
-    if (!e.subject.trim() || !e.body.trim()) problems.push(`email ${i + 1} is empty`);
-    if (/\[[A-Za-z ]+\]|\{[A-Za-z_ ]+\}/.test(e.subject + e.body)) problems.push(`email ${i + 1} has a placeholder`);
-    if (/https?:\/\//i.test(e.body)) problems.push(`email ${i + 1} has a link`);
-    if (e.subject.length > 120) problems.push(`email ${i + 1} subject is too long`);
+    const n = i + 1;
+    const all = `${e.subject}\n${e.body}`;
+    if (!e.subject.trim() || !e.body.trim()) problems.push(`email ${n} is empty`);
+    if (/\[[A-Za-z ]+\]|\{[A-Za-z_ ]+\}/.test(all)) problems.push(`email ${n} has a placeholder`);
+    if (/https?:\/\/|www\./i.test(e.body)) problems.push(`email ${n} has a link`);
+    if (/!/.test(all)) problems.push(`email ${n} has an exclamation mark`);
+    const banned = findBannedPhrase(all);
+    if (banned) problems.push(`email ${n} uses "${banned}"`);
+    const limit = i === 0 ? WORD_LIMITS.first : WORD_LIMITS.followUp;
+    if (wordCount(e.body) > limit) problems.push(`email ${n} is over ${limit} words`);
+    if (i === 0 && wordCount(e.subject) > 7) problems.push("the subject is over 7 words");
   });
   return problems;
+}
+
+/** Follow-ups reuse the first subject so they thread under it in the lead's inbox. */
+export function threadSubjects(seq: EmailSequence): EmailSequence {
+  const first = seq.emails[0]?.subject.trim() ?? "";
+  return { emails: seq.emails.map((e) => ({ ...e, subject: first })) };
 }
 
 /** Parse the model's JSON answer. Returns null if it isn't a valid sequence. */
