@@ -8,6 +8,7 @@ import { z } from "zod";
 import { STRATEGIST_PLAYBOOK } from "@/lib/playbook";
 import type { BusinessProfile } from "@/lib/research/profile";
 import { LANGUAGES } from "@/lib/writer/prompt";
+import { AWARENESS } from "@/db/schema";
 
 export const STRATEGIST_MODEL = "claude-opus-5-5";
 const INPUT_MICROS = 4;
@@ -31,6 +32,7 @@ export const SegmentProposal = z.object({
         abilityToPay: z.number().int().describe("0 to 15"),
       }),
       language: z.string().describe("The language to write to this segment in, from the allowed list."),
+      awareness: z.enum(AWARENESS).describe("How aware most buyers in this segment are of the problem and of solutions like this one."),
       filters: z.object({
         industries: z.array(z.string()),
         buyerTitles: z.array(z.string()).describe("Job titles of the person who signs."),

@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { z } from "zod";
 import { getDb } from "@/db";
+import type { Awareness } from "@/db/schema";
 import { readStoredProfile, type SourcedClaim } from "@/lib/research/profile";
 import { getResearchRun, queuePosition } from "@/lib/research/run";
 import { segmentsForRun } from "@/lib/strategist/run";
@@ -19,6 +20,14 @@ export default function ResearchRunPage({ params }: PageProps<"/app/research/[id
     </Suspense>
   );
 }
+
+const AWARENESS_LABEL: Record<Awareness, string> = {
+  unaware: "mostly unaware of the problem",
+  problem_aware: "aware of the problem, not yet looking for a fix",
+  solution_aware: "aware that tools like this exist",
+  product_aware: "aware of products like yours",
+  most_aware: "close to buying",
+};
 
 function sourceLabel(source: string) {
   if (source === "answers") return "your answers";
@@ -183,7 +192,7 @@ async function Run({ params }: { params: Promise<{ id: string }> }) {
                 <List title="Who to skip" items={sg.insight.disqualifiers} />
               </div>
               <p className="mt-4 text-sm text-dim">
-                Opening angle: {sg.angle}
+                Opening angle: {sg.angle} Buyers are {AWARENESS_LABEL[sg.awareness]}.
                 <br />
                 Contacts: {[...sg.filters.buyerTitles, ...sg.filters.championTitles].join(", ") || "not set"} · Size:{" "}
                 {sg.filters.companySizes.join(", ") || "any"} · Where: {sg.filters.regions.join(", ") || "any"} · Language:{" "}

@@ -3,7 +3,8 @@
 // identical for every lead in a campaign, so it's cached and billed once at
 // full price, then at the cache-read price for every other lead.
 import { z } from "zod";
-import { WORD_LIMITS, WRITER_PLAYBOOK, findBannedPhrase, wordCount } from "@/lib/playbook";
+import type { Awareness } from "@/db/schema";
+import { AWARENESS_ANGLES, WORD_LIMITS, WRITER_PLAYBOOK, findBannedPhrase, wordCount } from "@/lib/playbook";
 import type { BusinessProfile } from "@/lib/research/profile";
 
 /** Languages the Writer offers (P6). */
@@ -34,7 +35,7 @@ export type LeadFacts = {
   title: string | null;
 };
 
-export type CampaignSettings = { language: string; steps: number; followUpDays: number };
+export type CampaignSettings = { language: string; steps: number; followUpWaits: number[] };
 
 export type SegmentBrief = {
   name: string;
@@ -42,6 +43,7 @@ export type SegmentBrief = {
   why: string;
   angle: string;
   insight: { pains: string[]; triggers: string[]; proofToUse: string[] };
+  awareness?: Awareness;
 };
 
 export function buildSystem(profile: BusinessProfile, settings: CampaignSettings, segment: SegmentBrief | null = null): string {
@@ -60,6 +62,8 @@ export function buildSystem(profile: BusinessProfile, settings: CampaignSettings
         whoTheyAre: segment.description,
         whyTheydBuy: segment.why,
         openingAngle: segment.angle,
+        buyerAwareness: segment.awareness ?? "problem_aware",
+        howToOpenForThatAwareness: AWARENESS_ANGLES[segment.awareness ?? "problem_aware"],
         theirPains: segment.insight.pains,
         whatMakesItUrgent: segment.insight.triggers,
         proofToLeadWith: segment.insight.proofToUse,
@@ -68,7 +72,7 @@ export function buildSystem(profile: BusinessProfile, settings: CampaignSettings
   const sequence =
     settings.steps === 1
       ? "Write 1 email: the first email only."
-      : `Write ${settings.steps} emails: the first email and ${settings.steps - 1} follow-up${settings.steps > 2 ? "s" : ""}, each sent ${settings.followUpDays} days after the one before if there's no reply.${settings.steps > 2 ? " The last follow-up is the polite close." : ""}`;
+      : `Write ${settings.steps} emails: the first email and ${settings.steps - 1} follow-up${settings.steps > 2 ? "s" : ""} in the same thread, sent only if there's no reply: ${followUpTiming(settings)}.${settings.steps > 2 ? " The last follow-up is the polite close." : ""}`;
 
   return `You are a top SDR writing cold email for ${profile.companyName}. Every email is reviewed by a person before anything sends, and the goal is a reply from the right person that leads to a meeting.
 
@@ -81,6 +85,16 @@ ${JSON.stringify(facts, null, 2)}
 
 Audience:
 ${JSON.stringify(audience, null, 2)}`;
+}
+
+/** "follow-up 1 on day 6, follow-up 2 on day 10" */
+export function followUpTiming({ steps, followUpWaits }: Pick<CampaignSettings, "steps" | "followUpWaits">): string {
+  const waits = followUpWaits.length ? followUpWaits : [0];
+  let day = 1;
+  return Array.from({ length: steps - 1 }, (_, i) => {
+    day += waits[Math.min(i, waits.length - 1)];
+    return `follow-up ${i + 1} on day ${day}`;
+  }).join(", ");
 }
 
 export function buildLeadMessage(lead: LeadFacts): string {

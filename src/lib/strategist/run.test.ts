@@ -42,6 +42,7 @@ function seg(name: string, fit: SegmentProposal["segments"][number]["fit"], lang
     proofToUse: [],
     fit,
     language,
+    awareness: "problem_aware" as const,
     filters: { industries: ["FM"], buyerTitles: ["COO"], championTitles: ["Ops manager"], companySizes: ["51-200"], regions: ["UK"] },
   };
 }

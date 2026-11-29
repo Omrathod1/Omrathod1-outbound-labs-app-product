@@ -68,15 +68,39 @@ describe("runSenderTick", () => {
     await runSenderTick(t.db, mailer, "r1");
     expect(sent.map((s) => s.subject).sort()).toEqual(["Hi a", "Hi b", "Hi c"]);
 
-    // A second tick right away sends nothing: follow-ups wait 3 days.
+    // A second tick right away sends nothing: the first follow-up waits 5 days.
     expect((await runSenderTick(t.db, mailer, "r2")).sent).toBe(0);
-
     await t.db.execute(sql`update email_message set sent_at = now() - interval '4 days' where status = 'sent'`);
+    expect((await runSenderTick(t.db, mailer, "r2b")).sent).toBe(0);
+
+    await t.db.execute(sql`update email_message set sent_at = now() - interval '5 days' where status = 'sent'`);
     expect((await runSenderTick(t.db, mailer, "r3")).sent).toBe(3);
     expect(await statuses(id)).toEqual(["1:sent", "1:sent", "1:sent", "2:sent", "2:sent", "2:sent"]);
 
     const [row] = await t.db.select().from(emailMessage).where(eq(emailMessage.subject, "Hi a"));
     expect(row.providerMessageId).toMatch(/^msg_/);
+  });
+
+  it("spaces a 3-email sequence on day 1, 6 and 10", async () => {
+    const c = await createCampaign(t.db, {
+      workspaceId,
+      name: "Three",
+      leads: [{ email: "z@example.com", emails: [1, 2, 3].map((n) => ({ sequenceStep: n, subject: n === 1 ? "Hi" : "Re: Hi", body: `Step ${n}` })) }],
+    });
+    await submitForApproval(t.db, { workspaceId, campaignId: c.id });
+    await approveCampaign(t.db, { workspaceId, campaignId: c.id, userId: "u1", channel: "app" });
+    const { mailer } = fakeMailer();
+    const ageSent = (days: number) => t.db.execute(sql`update email_message set sent_at = now() - make_interval(days => ${days}) where status = 'sent'`);
+
+    await runSenderTick(t.db, mailer, "d1");
+    await ageSent(5);
+    expect((await runSenderTick(t.db, mailer, "d6")).sent).toBe(1);
+    // Step 3 waits 4 days after step 2, not 5 and not from the first email.
+    await t.db.execute(sql`update email_message set sent_at = now() - interval '3 days' where sequence_step = 2`);
+    expect((await runSenderTick(t.db, mailer, "d9")).sent).toBe(0);
+    await t.db.execute(sql`update email_message set sent_at = now() - interval '4 days' where sequence_step = 2`);
+    expect((await runSenderTick(t.db, mailer, "d10")).sent).toBe(1);
+    expect(await statuses(c.id)).toEqual(["1:sent", "2:sent", "3:sent"]);
   });
 
   it("stops at the workspace's daily limit", async () => {
@@ -123,7 +147,7 @@ describe("runSenderTick", () => {
 
   it("threads follow-ups under the first email", async () => {
     const id = await approvedCampaign();
-    await t.db.update(campaign).set({ followUpDays: 0 }).where(eq(campaign.id, id));
+    await t.db.update(campaign).set({ followUpWaits: [0] }).where(eq(campaign.id, id));
     const { mailer, sent } = fakeMailer();
     await runSenderTick(t.db, mailer, "r");
     await runSenderTick(t.db, mailer, "r");

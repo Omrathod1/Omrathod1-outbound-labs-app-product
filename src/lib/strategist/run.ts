@@ -30,6 +30,7 @@ export async function proposeSegments(
             fit: s.fit,
             insight: { pains: s.pains, triggers: s.triggers, disqualifiers: s.disqualifiers, proofToUse: s.proofToUse },
             language: s.language,
+            awareness: s.awareness,
             filters: s.filters,
             rank: i + 1,
           })),

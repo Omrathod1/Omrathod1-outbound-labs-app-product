@@ -233,13 +233,15 @@ describe("playbook checks", () => {
   it("puts the segment's pains, triggers and proof in the Writer's brief", () => {
     const system = buildSystem(
       profile,
-      { language: "English", steps: 3, followUpDays: 3 },
-      { name: "Couriers", description: "d", why: "w", angle: "Lead with missed deliveries", insight: { pains: ["routes by hand"], triggers: ["hiring dispatchers"], proofToUse: ["Scheduling and dispatch"] } },
+      { language: "English", steps: 3, followUpWaits: [5, 4] },
+      { name: "Couriers", description: "d", why: "w", angle: "Lead with missed deliveries", awareness: "unaware", insight: { pains: ["routes by hand"], triggers: ["hiring dispatchers"], proofToUse: ["Scheduling and dispatch"] } },
     );
     expect(system).toContain("routes by hand");
     expect(system).toContain("hiring dispatchers");
     expect(system).toContain("The last follow-up is the polite close.");
+    expect(system).toContain("follow-up 1 on day 6, follow-up 2 on day 10");
     expect(system).toContain("top SDR");
+    expect(system).toContain("No product pitch.");
   });
 
   it("threads follow-ups under the first subject", () => {

@@ -211,7 +211,7 @@ export async function resumeCampaign(db: EventDb, scope: Scope) {
  * The Sender's only way to pick up work: moves up to `limit` approved emails
  * of a running campaign to queued and returns them. A paused or unapproved
  * campaign returns nothing. A follow-up is ready only once the step before
- * it was sent to the same lead at least `followUpDays` ago.
+ * it was sent to the same lead at least that step's wait ago (`followUpWaits`).
  */
 export async function queueApprovedEmails(db: EventDb, input: Scope & { limit: number }) {
   if (input.limit <= 0) return [];
@@ -219,6 +219,9 @@ export async function queueApprovedEmails(db: EventDb, input: Scope & { limit: n
     const c = await lockCampaign(tx, input);
     if (c.status !== "approved") return [];
     const prev = alias(emailMessage, "prev");
+    const waits = c.followUpWaits.length ? c.followUpWaits : [0];
+    // Step n waits waits[n - 2]; steps past the list reuse the last wait.
+    const wait = sql`(array[${sql.join(waits.map((d) => sql`${d}::int`), sql`, `)}])[least(${emailMessage.sequenceStep} - 1, ${waits.length})]`;
     const ready = await tx
       .select({ id: emailMessage.id })
       .from(emailMessage)
@@ -237,7 +240,7 @@ export async function queueApprovedEmails(db: EventDb, input: Scope & { limit: n
                     eq(prev.leadId, emailMessage.leadId),
                     eq(prev.sequenceStep, sql`${emailMessage.sequenceStep} - 1`),
                     eq(prev.status, "sent"),
-                    lte(prev.sentAt, sql`now() - make_interval(days => ${c.followUpDays})`),
+                    lte(prev.sentAt, sql`now() - make_interval(days => ${wait})`),
                   ),
                 ),
             ),

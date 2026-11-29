@@ -131,7 +131,7 @@ export async function submitQueued(db: EventDb, client: WriterBatchClient) {
     }
 
     const seg = c.segmentId ? await getSegment(db, b.workspaceId, c.segmentId) : null;
-    const system = buildSystem(profile, { language: c.language, steps: c.sequenceSteps, followUpDays: c.followUpDays }, seg);
+    const system = buildSystem(profile, { language: c.language, steps: c.sequenceSteps, followUpWaits: c.followUpWaits }, seg);
     const started = Date.now();
     try {
       const providerBatchId = await client.submit(leads.map((l) => ({ customId: l.id, system, user: buildLeadMessage(l) })));

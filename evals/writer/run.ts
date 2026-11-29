@@ -16,7 +16,6 @@ import { BUSINESSES, CASES, type EvalCase } from "./cases";
 import { PRICES, REVIEW_SYSTEM, Review, buildReviewPrompt, estimateMicros, gate, passes, renderReport, type CaseResult } from "./score";
 
 const REVIEWER_MODEL = "claude-opus-5-5";
-const FOLLOW_UP_DAYS = 3;
 const PARALLEL = 4;
 
 const args = process.argv.slice(2);
@@ -28,7 +27,7 @@ if (only && cases.length !== only.length) {
 }
 
 const systemFor = (c: EvalCase) =>
-  buildSystem(BUSINESSES[c.business].profile, { language: c.language, steps: c.steps, followUpDays: FOLLOW_UP_DAYS }, BUSINESSES[c.business].segment);
+  buildSystem(BUSINESSES[c.business].profile, { language: c.language, steps: c.steps, followUpWaits: [5, 4] }, BUSINESSES[c.business].segment);
 
 const estimate = estimateMicros(
   cases.map((c) => systemFor(c).length + buildLeadMessage(c.lead).length),

@@ -26,6 +26,10 @@ export type SegmentInsight = {
   proofToUse: string[];
 };
 
+/** How aware the buyer is of the problem and of solutions (reply and follow-up playbook, 9). */
+export const AWARENESS = ["unaware", "problem_aware", "solution_aware", "product_aware", "most_aware"] as const;
+export type Awareness = (typeof AWARENESS)[number];
+
 export type FitBreakdown = { problemFit: number; proof: number; reachability: number; abilityToPay: number };
 
 export const segment = pgTable(
@@ -51,6 +55,7 @@ export const segment = pgTable(
     fit: jsonb().$type<FitBreakdown>().notNull(),
     insight: jsonb().$type<SegmentInsight>().notNull(),
     language: text().notNull().default("English"),
+    awareness: text().$type<Awareness>().notNull().default("problem_aware"),
     filters: jsonb().$type<SegmentFilters>().notNull(),
     rank: integer().notNull(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),

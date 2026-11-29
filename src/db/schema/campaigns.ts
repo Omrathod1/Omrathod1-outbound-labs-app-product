@@ -55,8 +55,12 @@ export const campaign = pgTable(
     status: campaignStatusEnum().notNull().default("draft"),
     /** Set when someone pauses the campaign, shown in the app. */
     pausedReason: text(),
-    /** Days to wait after one step is sent before the next step can send. */
-    followUpDays: integer().notNull().default(3),
+    /**
+     * Days to wait before each follow-up, counted from the step before it.
+     * The default {5,4} sends on day 1, 6 and 10 (reply and follow-up playbook, 6.1).
+     * A step beyond the list waits as long as the last entry.
+     */
+    followUpWaits: integer().array().notNull().default(sql`'{5,4}'::integer[]`),
     /** Language the Writer writes in (P6). */
     language: text().notNull().default("English"),
     /** Emails per lead: the first plus follow-ups. */
