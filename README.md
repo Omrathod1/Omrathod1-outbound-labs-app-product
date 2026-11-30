@@ -57,7 +57,7 @@ evals/writer        the Writer quality test set: 20 cases, scorer, runner
 
 ## The worker
 
-`npm run worker` starts the job queue (pg-boss, in the `pgboss` schema of the same database) and runs the Sender every minute. On Railway, `railway.json` sets the start command and a `/health` check. Give the worker a session connection string (Supabase port 5432), not the transaction pooler.
+`npm run worker` starts the job queue (pg-boss, in the `pgboss` schema of the same database) and runs the Sender every minute. On Railway, `railway.json` sets the start command and a `/health` check. Give the worker a session connection string (Supabase port 5432), not the transaction pooler. On start it applies any new migrations from `drizzle/` itself, so Railway needs no pre-deploy command.
 
 The Sender only sends what the approval ledger has queued. Until a mailbox provider is connected (`src/worker/mailer.ts`), approved emails wait.
 

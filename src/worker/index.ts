@@ -6,6 +6,7 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { drizzle } from "drizzle-orm/postgres-js";
+import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import { PgBoss } from "pg-boss";
 import * as schema from "@/db/schema";
@@ -28,6 +29,10 @@ async function main() {
 
   const client = postgres(url, { max: 5 });
   const db = drizzle(client, { schema, casing: "snake_case" });
+  // Bring the database up to date before anything reads it. Uses drizzle-orm
+  // (a runtime dependency), so it works even when the host skips dev packages.
+  await migrate(db, { migrationsFolder: "drizzle" });
+  console.log("[worker] database migrations applied");
   const mailer = mailerFromEnv();
   if (!mailer) console.log("[worker] No mailbox provider connected. Approved emails will wait until one is.");
 
