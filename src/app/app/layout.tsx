@@ -12,6 +12,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <Wordmark className="text-lg" />
         </Link>
         <div className="flex items-center gap-2">
+          <Link href="/app/replies" className="rounded-[10px] px-3 py-1.5 text-sm text-soft hover:text-ink">
+            Replies
+          </Link>
           <Suspense fallback={null}>
             <UsageBadge />
           </Suspense>

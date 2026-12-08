@@ -32,6 +32,10 @@ export type EmailStatus = (typeof EMAIL_STATUSES)[number];
 export const APPROVAL_CHANNELS = ["app", "email", "slack"] as const;
 export type ApprovalChannel = (typeof APPROVAL_CHANNELS)[number];
 
+/** What an approval covers: a campaign's emails, one reply, or a standing opt-in to auto-replies (D16). */
+export const APPROVAL_KINDS = ["emails", "reply", "auto_replies"] as const;
+export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
+
 export const campaignStatusEnum = pgEnum("campaign_status", CAMPAIGN_STATUSES);
 export const emailStatusEnum = pgEnum("email_status", EMAIL_STATUSES);
 export const approvalChannelEnum = pgEnum("approval_channel", APPROVAL_CHANNELS);
@@ -67,6 +71,12 @@ export const campaign = pgTable(
     sequenceSteps: integer().notNull().default(2),
     /** The Strategist's segment this campaign targets, if any. No foreign key, so removing old research never breaks a campaign. */
     segmentId: uuid(),
+    /**
+     * Set when an owner lets the Closer send replies on its own (D16). Points
+     * to the approval record of that opt-in; every auto-sent reply carries it.
+     * Cleared when they switch it off; the approval record stays.
+     */
+    autoReplyApprovalId: uuid(),
     ...timestamps,
   },
   (t) => [index().on(t.workspaceId, t.status)],
@@ -90,6 +100,11 @@ export const lead = pgTable(
     /** Set when a person removes the lead at approval. Its emails are removed too. */
     removedAt: timestamp({ withTimezone: true }),
     removedById: text().references(() => user.id, { onDelete: "set null" }),
+    /** Set the moment the lead (or their company) replies, unsubscribes or bounces. Nothing else sends to them. */
+    stoppedAt: timestamp({ withTimezone: true }),
+    stopReason: text(),
+    /** Out of office: the sequence waits until this time instead of stopping. */
+    resumeAt: timestamp({ withTimezone: true }),
     ...timestamps,
   },
   (t) => [index().on(t.campaignId), unique().on(t.campaignId, t.email)],
@@ -109,6 +124,7 @@ export const approval = pgTable(
       .notNull()
       .references(() => user.id),
     channel: approvalChannelEnum().notNull(),
+    kind: text().$type<ApprovalKind>().notNull().default("emails"),
     /** How many emails this approval covered, for the audit trail. */
     emailCount: integer().notNull(),
     approvedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),

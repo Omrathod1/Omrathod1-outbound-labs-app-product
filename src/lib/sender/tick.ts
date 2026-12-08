@@ -7,8 +7,9 @@ import { markEmailFailed, markEmailSent, queueApprovedEmails } from "@/lib/campa
 import { getUsage } from "@/lib/billing/usage";
 import { trackAgentStep, type EventDb } from "@/lib/events/track";
 import type { Mailer } from "@/lib/mail/mailer";
+import { sendApprovedReplies, workspacesWithReplies } from "@/lib/closer/run";
 
-export type TickResult = { campaigns: number; sent: number; failed: number; overPlan: string[] };
+export type TickResult = { campaigns: number; sent: number; failed: number; overPlan: string[]; replies?: number };
 
 /** Most emails one tick sends per campaign, so one campaign can't hog a minute. */
 const PER_CAMPAIGN_BATCH = 20;
@@ -90,6 +91,18 @@ export async function runSenderTick(db: EventDb, mailer: Mailer | null, runId: s
       error: failed > 0 ? `${failed} of ${queued.length} emails failed to send. They won't be retried automatically.` : undefined,
       metadata: { failed },
     });
+  }
+
+  // Approved replies from the Closer go out from the same daily and plan allowance.
+  for (const workspaceId of await workspacesWithReplies(db)) {
+    if (!remaining.has(workspaceId)) {
+      const [today, usage] = await Promise.all([mailer.remainingToday(workspaceId), getUsage(db, workspaceId)]);
+      remaining.set(workspaceId, Math.min(today, usage.email.remaining));
+    }
+    const out = await sendApprovedReplies(db, mailer, workspaceId, Math.min(remaining.get(workspaceId)!, PER_CAMPAIGN_BATCH));
+    remaining.set(workspaceId, remaining.get(workspaceId)! - out.sent - out.failed);
+    result.replies = (result.replies ?? 0) + out.sent;
+    result.failed += out.failed;
   }
   return result;
 }

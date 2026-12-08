@@ -14,6 +14,8 @@ import { writerStatus } from "@/lib/writer/run";
 import { Refresher } from "../../research/[id]/refresher";
 import { WriteForm } from "./write-form";
 import { requireSession } from "@/lib/session";
+import { canManageBilling } from "@/lib/billing/roles";
+import { AutoRepliesToggle } from "../../replies/forms";
 import { ActionButton } from "../action-button";
 import { approveAction, pauseAction, removeEmailAction, removeLeadAction, resumeAction } from "../actions";
 
@@ -36,17 +38,18 @@ const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en
 
 async function Review({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { session } = await requireSession();
+  const { session, user } = await requireSession();
   if (!session.activeOrganizationId) redirect("/app");
   if (!z.string().uuid().safeParse(id).success) notFound();
 
   const db = getDb();
-  const [review, usage, batches, profiles, segments] = await Promise.all([
+  const [review, usage, batches, profiles, segments, manage] = await Promise.all([
     getCampaignReview(db, session.activeOrganizationId, id),
     getUsage(db, session.activeOrganizationId),
     writerStatus(db, session.activeOrganizationId, id),
     listResearchRuns(db, session.activeOrganizationId, 10),
     currentSegments(db, session.activeOrganizationId),
+    canManageBilling(db, session.activeOrganizationId, user.id),
   ]);
   if (!review) notFound();
   const writing = batches.find((b) => b.status === "queued" || b.status === "held" || b.status === "submitted");
@@ -192,14 +195,37 @@ async function Review({ params }: { params: Promise<{ id: string }> }) {
         </p>
       )}
 
+      {(c.status === "approved" || c.status === "paused" || c.status === "completed") && (
+        <div className="rounded-[18px] border border-hairline p-6">
+          <h2 className="text-[19px] font-medium tracking-[-0.015em]">Replies</h2>
+          <p className="mt-1 text-soft">
+            {c.autoReplyApprovalId
+              ? "The Closer sends a reply on its own when it's at least 85% sure someone is interested, asking a question or saying not now, and the reply passes every check. Pricing negotiation, legal, security, contracts, complaints and questions about automation always come to you."
+              : "Every reply the Closer drafts waits for you on the Replies page. You can let it answer simple replies on its own instead."}
+          </p>
+          <div className="mt-3 flex flex-wrap items-start gap-3">
+            <AutoRepliesToggle campaignId={c.id} on={Boolean(c.autoReplyApprovalId)} disabled={!manage} />
+            <Link href="/app/replies" className="rounded-[10px] px-3 py-1.5 text-sm text-sky hover:underline">
+              Open replies
+            </Link>
+          </div>
+          {!manage && <p className="mt-2 text-sm text-dim">Only owners and admins can change this.</p>}
+        </div>
+      )}
+
       {approvals.length > 0 && (
         <div className="rounded-[18px] border border-hairline p-6">
           <h2 className="text-[19px] font-medium tracking-[-0.015em]">Approval record</h2>
           <ul className="mt-3 flex flex-col gap-1 font-mono text-sm text-soft">
             {approvals.map((a) => (
               <li key={a.id}>
-                <span className="text-mint">✓</span> {a.approvedBy} approved {plural(a.emailCount, "email", "emails")} in the{" "}
-                {a.channel} · {a.approvedAt.toISOString().slice(0, 16).replace("T", " ")} UTC
+                <span className="text-mint">✓</span> {a.approvedBy}{" "}
+                {a.kind === "auto_replies"
+                  ? "let the Closer send replies on its own"
+                  : a.kind === "reply"
+                    ? "approved a reply"
+                    : `approved ${plural(a.emailCount, "email", "emails")}`}{" "}
+                in the {a.channel} · {a.approvedAt.toISOString().slice(0, 16).replace("T", " ")} UTC
               </li>
             ))}
           </ul>

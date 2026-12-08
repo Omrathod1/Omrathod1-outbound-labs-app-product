@@ -2,7 +2,7 @@
 // batch, and our own cost guard. Pure reads, except the explicit writers at
 // the bottom.
 import { and, eq, gte, lt, sql } from "drizzle-orm";
-import { agentEvent, emailMessage, organization, topUp, usageEvent, workspaceBilling, type UsageKind } from "@/db/schema";
+import { agentEvent, emailMessage, organization, replyMessage, topUp, usageEvent, workspaceBilling, type UsageKind } from "@/db/schema";
 import type { EventDb } from "@/lib/events/track";
 import { COST_TARGET_SHARE, PLANS_BY_ID, TOP_UP_PACKS, TRIAL_COST_BUDGET_MICROS, type Plan } from "./plans";
 
@@ -66,7 +66,7 @@ export type UsageSummary = {
   topUpSpentCents: number;
 };
 
-function inPeriod(column: typeof emailMessage.sentAt | typeof usageEvent.occurredAt, p: Period) {
+function inPeriod(column: typeof emailMessage.sentAt | typeof replyMessage.sentAt | typeof usageEvent.occurredAt, p: Period) {
   return p.end ? and(gte(column, p.start), lt(column, p.end)) : gte(column, p.start);
 }
 
@@ -75,11 +75,16 @@ export async function getUsage(db: EventDb, workspaceId: string, now = new Date(
   const plan = PLANS_BY_ID[billing.plan];
   const period = currentPeriod(billing.periodAnchor, plan, now);
 
-  const [[sent], contacts, packs] = await Promise.all([
+  const [[sent], [replies], contacts, packs] = await Promise.all([
     db
       .select({ n: sql<number>`count(*)::int` })
       .from(emailMessage)
       .where(and(eq(emailMessage.workspaceId, workspaceId), eq(emailMessage.status, "sent"), inPeriod(emailMessage.sentAt, period))),
+    // Replies and nudges from the Closer count as emails too (playbook 6.3).
+    db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(replyMessage)
+      .where(and(eq(replyMessage.workspaceId, workspaceId), eq(replyMessage.status, "sent"), inPeriod(replyMessage.sentAt, period))),
     db
       .select({ n: sql<number>`coalesce(sum(${usageEvent.quantity}), 0)::int` })
       .from(usageEvent)
@@ -104,7 +109,7 @@ export async function getUsage(db: EventDb, workspaceId: string, now = new Date(
     plan,
     billing,
     period,
-    email: allowance("email", sent.n),
+    email: allowance("email", sent.n + replies.n),
     contact: allowance("contact", contacts[0].n),
     topUpSpentCents: packs.reduce((s, p) => s + p.cents, 0),
   };

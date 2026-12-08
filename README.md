@@ -37,6 +37,7 @@ Open http://localhost:3000. Signed-out visitors go to `/sign-in`; after sign-up 
 | `npm run db:migrate` | Apply migrations to `DATABASE_URL` |
 | `npm run worker` | The background worker: job queue, the Sender tick and research runs (runs on Railway) |
 | `npm run eval:writer` | The Writer quality test set. Shows the cost and spends nothing without `--yes` |
+| `npm run eval:replies` | The Closer reply test set. Shows the cost and spends nothing without `--yes` |
 
 ## Layout
 
@@ -48,11 +49,13 @@ src/db/schema       Drizzle tables (auth, workspaces, agent events, campaigns, a
 src/lib/campaigns   approval ledger: approve, remove, pause, queue for the Sender
 src/lib/events      agent step tracking
 src/lib/imports     CSV lead import (P9)
-src/lib/sender      the Sender tick: sends approved, queued emails
+src/lib/sender      the Sender tick: sends approved, queued emails and replies
+src/lib/closer      the Closer: classify replies, draft answers and nudges, send rules
 src/worker          the always-on worker process (Railway)
 drizzle/            generated SQL migrations, committed
 test/               test helpers
 evals/writer        the Writer quality test set: 20 cases, scorer, runner
+evals/replies       the Closer reply test set: 30 labelled replies, gates, runner
 ```
 
 ## The worker
@@ -62,6 +65,12 @@ evals/writer        the Writer quality test set: 20 cases, scorer, runner
 The Sender only sends what the approval ledger has queued. Until a mailbox provider is connected (`src/worker/mailer.ts`), approved emails wait.
 
 The worker also runs the Writer every minute (submitting and collecting Message Batches, `src/lib/writer`) and checks for research requests every 3 seconds and runs the Researcher (`src/lib/research`). It needs `ANTHROPIC_API_KEY`; without it, requests stay queued and start once the key is set and the worker restarts. A run stuck in "running" for 10 minutes goes back in the queue, and fails after 3 tries.
+
+## The Closer
+
+When a reply arrives (`recordInbound`, called by the mailbox provider's webhook once one is chosen), the lead's sequence stops. The worker checks for new replies every 5 seconds: Claude Haiku classifies each one, and the Closer suppresses, pauses, stops colleagues at the same company, opens a task or drafts an answer with Claude Sonnet, as `src/lib/closer/policy.ts` says. A draft sends on its own only when the campaign owner turned on auto-replies and the reply is safe to answer (see the roadmap); everything else waits on the Replies page (`/app/replies`). Nudges for quiet threads are drafted every 15 minutes and always need approval. Approved replies go out with the Sender's next tick, in the same thread.
+
+`evals/replies` checks the classifier and drafter. `npm run eval:replies` lists the cases and cost; `--yes` runs them and writes a report to `evals/replies/reports/`.
 
 ## The playbook
 

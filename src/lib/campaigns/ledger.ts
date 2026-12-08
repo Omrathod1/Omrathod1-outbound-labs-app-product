@@ -3,12 +3,13 @@
 // src/db/schema/campaigns.ts). Nothing in this file acts on a timer: a
 // campaign waits for approval for as long as it takes.
 import { alias } from "drizzle-orm/pg-core";
-import { and, asc, count, eq, exists, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, exists, inArray, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import {
   approval,
   campaign,
   emailMessage,
   lead,
+  suppression,
   type ApprovalChannel,
   type CampaignStatus,
 } from "@/db/schema";
@@ -131,6 +132,7 @@ export async function approveCampaign(
         campaignId: c.id,
         approvedById: input.userId,
         channel: input.channel,
+        kind: "emails",
         emailCount: drafts.length,
       })
       .returning();
@@ -229,6 +231,26 @@ export async function queueApprovedEmails(db: EventDb, input: Scope & { limit: n
         and(
           eq(emailMessage.campaignId, c.id),
           eq(emailMessage.status, "approved"),
+          // Stop rules (playbook 6.3): a lead who replied, unsubscribed, bounced or
+          // complained gets nothing more; an out-of-office lead waits until resumeAt.
+          exists(
+            tx
+              .select({ one: sql`1` })
+              .from(lead)
+              .where(
+                and(
+                  eq(lead.id, emailMessage.leadId),
+                  isNull(lead.stoppedAt),
+                  or(isNull(lead.resumeAt), lte(lead.resumeAt, sql`now()`)),
+                  notExists(
+                    tx
+                      .select({ one: sql`1` })
+                      .from(suppression)
+                      .where(and(eq(suppression.workspaceId, c.workspaceId), sql`lower(${suppression.email}) = lower(${lead.email})`)),
+                  ),
+                ),
+              ),
+          ),
           or(
             eq(emailMessage.sequenceStep, 1),
             exists(

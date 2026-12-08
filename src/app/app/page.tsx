@@ -10,6 +10,7 @@ import { getUsage } from "@/lib/billing/usage";
 import { readStoredProfile } from "@/lib/research/profile";
 import { listResearchRuns } from "@/lib/research/run";
 import { requireSession } from "@/lib/session";
+import { waitingCount } from "@/lib/closer/run";
 import { createSampleAction } from "./campaigns/actions";
 import { CreateWorkspaceForm } from "./create-workspace-form";
 
@@ -41,7 +42,7 @@ async function Workspace() {
   }
 
   const db = getDb();
-  const [[workspace], campaigns, events, [research], usage] = await Promise.all([
+  const [[workspace], campaigns, events, [research], usage, replies] = await Promise.all([
     db.select().from(organization).where(eq(organization.id, workspaceId)).limit(1),
     listCampaigns(db, workspaceId),
     db
@@ -52,6 +53,7 @@ async function Workspace() {
       .limit(20),
     listResearchRuns(db, workspaceId, 1),
     getUsage(db, workspaceId),
+    waitingCount(db, workspaceId),
   ]);
   const profile = research?.status === "succeeded" ? readStoredProfile(research.profile) : null;
   const waiting = campaigns.filter((c) => c.status === "awaiting_approval").length;
@@ -63,6 +65,14 @@ async function Workspace() {
         <h1 className="mt-2 text-[40px] leading-tight font-[450] tracking-[-0.03em]">{workspace?.name}</h1>
         {waiting > 0 && (
           <p className="mt-2 text-[19px] text-soft">{plural(waiting, "campaign", "campaigns")} waiting for your approval.</p>
+        )}
+        {replies > 0 && (
+          <p className="mt-2 text-[19px] text-soft">
+            {plural(replies, "reply", "replies")} waiting for you.{" "}
+            <Link href="/app/replies" className="text-sky hover:underline">
+              Open replies
+            </Link>
+          </p>
         )}
       </div>
 
