@@ -16,12 +16,18 @@ import { anthropicWriter } from "@/lib/research/writer";
 import { anthropicStrategist } from "@/lib/strategist/propose";
 import { anthropicBatchClient } from "@/lib/writer/batch-client";
 import { processWriterQueue } from "@/lib/writer/run";
+import { anthropicClassifier } from "@/lib/closer/classify";
+import { anthropicDrafter } from "@/lib/closer/draft";
+import { processInbound, processNudges } from "@/lib/closer/run";
 import { mailerFromEnv } from "./mailer";
 
 /** How often the worker looks for new research requests. */
 const RESEARCH_POLL_MS = 3_000;
 
-const QUEUES = { senderTick: "sender-tick", writerTick: "writer-tick" } as const;
+const QUEUES = { senderTick: "sender-tick", writerTick: "writer-tick", nudgeTick: "nudge-tick" } as const;
+
+/** How often the Closer looks for new replies. */
+const REPLY_POLL_MS = 5_000;
 
 async function main() {
   const url = process.env.DATABASE_URL;
@@ -51,6 +57,8 @@ async function main() {
   // and start as soon as the key is added and the worker restarts.
   const apiKey = process.env.ANTHROPIC_API_KEY;
   let researchTimer: NodeJS.Timeout | undefined;
+  let replyTimer: NodeJS.Timeout | undefined;
+  let replyBusy: Promise<unknown> = Promise.resolve();
   let researchBusy: Promise<unknown> = Promise.resolve();
   if (apiKey) {
     const writer = anthropicWriter(apiKey);
@@ -65,6 +73,24 @@ async function main() {
         .finally(() => (running = false));
     }, RESEARCH_POLL_MS);
 
+    // Closer: classify and answer new replies, and draft nudges on quiet threads.
+    const closer = { classifier: anthropicClassifier(apiKey), drafter: anthropicDrafter(apiKey) };
+    let replying = false;
+    replyTimer = setInterval(() => {
+      if (replying) return;
+      replying = true;
+      replyBusy = processInbound(db, closer)
+        .then((n) => n && console.log(`[worker] replies handled: ${n}`))
+        .catch((err) => console.error("[worker] closer loop error", err))
+        .finally(() => (replying = false));
+    }, REPLY_POLL_MS);
+    await boss.createQueue(QUEUES.nudgeTick);
+    await boss.schedule(QUEUES.nudgeTick, "*/15 * * * *");
+    await boss.work(QUEUES.nudgeTick, async () => {
+      const n = await processNudges(db, closer);
+      if (n) console.log(`[worker] nudges drafted: ${n}`);
+    });
+
     // Writer: submit queued batches and collect finished ones every minute.
     const batches = anthropicBatchClient(apiKey);
     await boss.createQueue(QUEUES.writerTick);
@@ -74,7 +100,7 @@ async function main() {
       if (result.submitted || result.collected) console.log("[worker] writer tick", result);
     });
   } else {
-    console.log("[worker] ANTHROPIC_API_KEY is not set. Research and writing requests will wait in the queue.");
+    console.log("[worker] ANTHROPIC_API_KEY is not set. Research, writing and reply requests will wait in the queue.");
   }
 
   // Railway's health check.
@@ -89,7 +115,8 @@ async function main() {
     console.log(`[worker] ${signal}, finishing current jobs`);
     server.close();
     clearInterval(researchTimer);
-    await researchBusy;
+    clearInterval(replyTimer);
+    await Promise.all([researchBusy, replyBusy]);
     await boss.stop({ graceful: true, timeout: 30_000 });
     await client.end();
     process.exit(0);

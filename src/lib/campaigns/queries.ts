@@ -48,6 +48,7 @@ export async function getCampaignReview(db: EventDb, workspaceId: string, campai
       .select({
         id: approval.id,
         channel: approval.channel,
+        kind: approval.kind,
         emailCount: approval.emailCount,
         approvedAt: approval.approvedAt,
         approvedBy: user.name,
